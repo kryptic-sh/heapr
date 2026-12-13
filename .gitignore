@@ -1,0 +1,8 @@
+/target
+**/*.rs.bk
+*.pdb
+
+# Library crate: Cargo.lock is not tracked, so CI resolves the newest
+# dependencies a downstream user would get. heapr has no dependencies, only a
+# dev-dependency.
+Cargo.lock

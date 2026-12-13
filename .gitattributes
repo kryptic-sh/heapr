@@ -1,0 +1,11 @@
+# Check every text file out with LF on every platform so Windows
+# `core.autocrlf=true` never rewrites test fixtures or embedded data to CRLF.
+* text=auto eol=lf
+
+*.rs text eol=lf
+*.toml text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.sh text eol=lf
+*.yml text eol=lf
+

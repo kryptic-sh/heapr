@@ -1,0 +1,56 @@
+name: Cron
+
+on:
+  schedule:
+    - cron: '0 6 * * 1' # Monday 06:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+
+jobs:
+  deny:
+    name: cargo-deny
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-deny
+      - run: cargo deny --all-features check
+
+  audit:
+    name: cargo-audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-audit
+      # The lockfile is not tracked (a library), and cargo-audit reads one.
+      - run: cargo generate-lockfile
+      - run: cargo audit
+
+  miri:
+    name: Miri
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          toolchain: nightly
+          components: miri
+          cache: false
+          rustflags: ''
+      - run: rustup update --no-self-update nightly
+      # The crate forbids unsafe code, so this guards the arithmetic (overflow
+      # and shift checks under the interpreter) rather than memory. The
+      # integration tests in tests/ are slow under Miri; `ci.yml` runs them
+      # without Miri. The property tests in the library run with fewer cases
+      # here.
+      - run: cargo +nightly miri test --lib
+      - run: cargo +nightly miri test --doc
