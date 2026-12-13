@@ -19,9 +19,8 @@ Open work only. Delete an entry when it ships.
 
 ## Not verified
 
-- `rehearse-release` passed in CI run 49044651157 on 78b2058. Still not run:
-  `publish-crates` and `github-release` (they run on a tag), and the Miri job in
-  `cron.yml` (no cron run yet).
+- The Miri job in `cron.yml` has not run yet (`gh run list --workflow cron.yml`
+  lists no runs).
 - `cargo +nightly miri test --lib` passed locally. The doctests and `tests/`
   have not run under Miri (CI's `cron.yml` runs `--lib` and `--doc` only), and
   no sanitizer ran; the crate forbids `unsafe`.
@@ -67,9 +66,10 @@ rngr; until then crates.io shows these links.
 ## Release environment
 
 `CARGO_REGISTRY_TOKEN` is an org secret visible to all repos; there is no copy
-in this repo. The `release` environment does not exist yet: GitHub creates it on
-first use with no rules, so it gates nothing. A tag-only deployment policy is a
-possible hardening, for the owner to decide.
+in this repo. The `release` environment now exists (created by the v0.1.0 tag
+run) with no protection rules and no deployment branch policy, so it gates
+nothing. A tag-only deployment policy is a possible hardening, for the owner to
+decide.
 
 ## Considered and declined
 
