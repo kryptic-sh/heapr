@@ -58,32 +58,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
-        with:
-          tool: cargo-machete
-      - run: cargo machete
+      - uses: kryptic-sh/actions/machete@v0.3.0
 
   deny:
     name: cargo-deny
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
-        with:
-          tool: cargo-deny
-      - run: cargo deny --all-features check
+      - uses: kryptic-sh/actions/cargo-deny@v0.3.0
 
   audit:
     name: cargo-audit
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
-        with:
-          tool: cargo-audit
       # The lockfile is not tracked (a library), and cargo-audit reads one.
       - run: cargo generate-lockfile
-      - run: cargo audit
+      - uses: kryptic-sh/actions/cargo-audit@v0.3.0
 
   test:
     name: test ${{ matrix.os }}
@@ -160,7 +151,7 @@ jobs:
           cache: false
       # crates-publish needs cargo 1.90 or later.
       - run: rustup update --no-self-update stable
-      - uses: kryptic-sh/actions/crates-publish@v0.1.1
+      - uses: kryptic-sh/actions/crates-publish@v0.3.0
         with:
           dry-run: 'true'
 
@@ -216,10 +207,10 @@ jobs:
             echo "tag $TAG does not match Cargo.toml version $crate"
             exit 1
           fi
-      - uses: kryptic-sh/actions/github-release@v0.1.1
+      - uses: kryptic-sh/actions/github-release@v0.3.0
         with:
           dry-run: 'true'
-      - uses: kryptic-sh/actions/crates-publish@v0.1.1
+      - uses: kryptic-sh/actions/crates-publish@v0.3.0
         with:
           token: ${{ secrets.CARGO_REGISTRY_TOKEN }}
       # The action returns once the sparse index lists the version; this reads
@@ -257,4 +248,4 @@ jobs:
           persist-credentials: false
       # A library: no files to attach, so the release is the changelog's
       # section for the tag and nothing else.
-      - uses: kryptic-sh/actions/github-release@v0.1.1
+      - uses: kryptic-sh/actions/github-release@v0.3.0
