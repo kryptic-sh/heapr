@@ -19,9 +19,9 @@ Open work only. Delete an entry when it ships.
 
 ## Not verified
 
-- The CI jobs in `.github/workflows/ci.yml` and `cron.yml` have not run:
-  `publish-crates`, `github-release`, `rehearse-release`, the Miri job.
-- The Windows and macOS legs of the matrix. The code has no `cfg` arms.
+- `rehearse-release` passed in CI run 49044651157 on 78b2058. Still not run:
+  `publish-crates` and `github-release` (they run on a tag), and the Miri job in
+  `cron.yml` (no cron run yet).
 - `cargo +nightly miri test --lib` passed locally. The doctests and `tests/`
   have not run under Miri (CI's `cron.yml` runs `--lib` and `--doc` only), and
   no sanitizer ran; the crate forbids `unsafe`.
@@ -51,6 +51,18 @@ Open work only. Delete an entry when it ships.
   the block schedule, which are policy and wait for S2.
 - `Heap` is a plain value: the caller holds the lock that makes `admit` run
   under it.
+
+## Left out of v0.1.0
+
+- Pools, size classes and granularity for images, and the Vulkan adapter. Each
+  comes in with infr's plan 36 (S2 onward); `Policy::on_pressure` is declined
+  (below).
+
+## Project pages on kryptic.sh
+
+The `homepage` field points at https://www.kryptic.sh/projects/heapr/, which is
+a 404, as is rngr's page. The kryptic.sh site needs project pages for heapr and
+rngr; until then crates.io shows these links.
 
 ## Release environment
 
