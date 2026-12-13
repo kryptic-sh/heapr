@@ -32,8 +32,20 @@ updates:
     labels:
       - dependencies
       - github-actions
+    # Dependabot has no negated pattern and an allow never overrides an
+    # ignore, so name every other owner instead of '*': third-party actions
+    # stay pinned to a major, kryptic-sh/actions gets minor and patch bumps.
+    # A new action from another owner needs its own entry here.
     ignore:
-      - dependency-name: '*'
+      - dependency-name: 'actions/*'
+        update-types:
+          - version-update:semver-minor
+          - version-update:semver-patch
+      - dependency-name: 'actions-rust-lang/*'
+        update-types:
+          - version-update:semver-minor
+          - version-update:semver-patch
+      - dependency-name: 'Swatinem/*'
         update-types:
           - version-update:semver-minor
           - version-update:semver-patch

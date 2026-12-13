@@ -58,14 +58,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: kryptic-sh/actions/machete@v0.3.0
+      - uses: kryptic-sh/actions/machete@v0.4.0
 
   deny:
     name: cargo-deny
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: kryptic-sh/actions/cargo-deny@v0.3.0
+      - uses: kryptic-sh/actions/cargo-deny@v0.4.0
 
   audit:
     name: cargo-audit
@@ -74,7 +74,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The lockfile is not tracked (a library), and cargo-audit reads one.
       - run: cargo generate-lockfile
-      - uses: kryptic-sh/actions/cargo-audit@v0.3.0
+      - uses: kryptic-sh/actions/cargo-audit@v0.4.0
 
   test:
     name: test ${{ matrix.os }}
@@ -134,8 +134,11 @@ jobs:
 
   # Rehearses the publish on every push to main: the crate must package and
   # pass `cargo publish --dry-run`, until its version is on crates.io; after
-  # that the dry run only checks it is not yanked. No environment and no
-  # token; a dry run only reads crates.io.
+  # that it is packaged and compared with the published .crate (a changed
+  # source without a version bump only warns), and a yanked version fails.
+  # A comparison that cannot be made, such as a crates.io download error,
+  # fails the job too. No environment and no token; a dry run only reads
+  # crates.io.
   rehearse-release:
     name: rehearse crates.io publish
     if: github.ref == 'refs/heads/main'
@@ -151,7 +154,7 @@ jobs:
           cache: false
       # crates-publish needs cargo 1.90 or later.
       - run: rustup update --no-self-update stable
-      - uses: kryptic-sh/actions/crates-publish@v0.3.0
+      - uses: kryptic-sh/actions/crates-publish@v0.4.0
         with:
           dry-run: 'true'
 
@@ -207,10 +210,10 @@ jobs:
             echo "tag $TAG does not match Cargo.toml version $crate"
             exit 1
           fi
-      - uses: kryptic-sh/actions/github-release@v0.3.0
+      - uses: kryptic-sh/actions/github-release@v0.4.0
         with:
           dry-run: 'true'
-      - uses: kryptic-sh/actions/crates-publish@v0.3.0
+      - uses: kryptic-sh/actions/crates-publish@v0.4.0
         with:
           token: ${{ secrets.CARGO_REGISTRY_TOKEN }}
       # The action returns once the sparse index lists the version; this reads
@@ -248,4 +251,4 @@ jobs:
           persist-credentials: false
       # A library: no files to attach, so the release is the changelog's
       # section for the tag and nothing else.
-      - uses: kryptic-sh/actions/github-release@v0.3.0
+      - uses: kryptic-sh/actions/github-release@v0.4.0
