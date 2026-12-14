@@ -192,7 +192,9 @@ jobs:
         with:
           cache: 'false'
       # Fail before the irreversible publish: the tag must be the crate's
-      # version, and the changelog must have its section.
+      # version, and the changelog must have its section. heapr-vulkan has its
+      # own version; crates-publish publishes every member not yet on crates.io,
+      # in dependency order.
       - name: check the tag matches Cargo.toml
         env:
           TAG: ${{ github.ref_name }}
@@ -209,25 +211,41 @@ jobs:
       - uses: kryptic-sh/actions/crates-publish@v0.6.0
         with:
           token: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-      # The action returns once the sparse index lists the version; this reads
+      # The action returns once the sparse index lists each version; this reads
       # the registry API itself, so a skipped or partial publish fails the run.
-      - name: confirm the version is on crates.io
-        env:
-          TAG: ${{ github.ref_name }}
+      # Each workspace member is checked at its own version from the manifest,
+      # not at the tag's (heapr-vulkan's is not the tag's).
+      - name: confirm every crate's version is on crates.io
         shell: bash
         run: |
-          version="${TAG#v}"
-          url="https://crates.io/api/v1/crates/heapr/$version"
-          for attempt in 1 2 3 4 5 6 7 8 9 10; do
-            if curl -fsS -A 'kryptic-sh-heapr-ci (https://github.com/kryptic-sh/heapr)' "$url" | jq -e --arg v "$version" '.version.num == $v and (.version.yanked | not)'; then
-              echo "heapr $version is on crates.io"
-              exit 0
+          members=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.publish == null or (.publish | index("crates-io"))) | "\(.name) \(.version)"')
+          # A failed or empty listing must not pass as "nothing to check".
+          if ! grep -q '^heapr ' <<< "$members"; then
+            echo "heapr is not among the workspace's publishable members:"
+            echo "$members"
+            exit 1
+          fi
+          status=0
+          while IFS=' ' read -r name version; do
+            url="https://crates.io/api/v1/crates/$name/$version"
+            found=false
+            for attempt in 1 2 3 4 5 6 7 8 9 10; do
+              if curl -fsS -A 'kryptic-sh-heapr-ci (https://github.com/kryptic-sh/heapr)' "$url" | jq -e --arg v "$version" '.version.num == $v and (.version.yanked | not)'; then
+                echo "$name $version is on crates.io"
+                found=true
+                break
+              fi
+              echo "attempt $attempt: $name $version not visible yet"
+              if [ "$attempt" -lt 10 ]; then
+                sleep 15
+              fi
+            done
+            if [ "$found" != true ]; then
+              echo "$name $version did not appear on crates.io"
+              status=1
             fi
-            echo "attempt $attempt: heapr $version not visible yet"
-            sleep 15
-          done
-          echo "heapr $version did not appear on crates.io"
-          exit 1
+          done <<< "$members"
+          exit $status
 
   github-release:
     name: GitHub release
