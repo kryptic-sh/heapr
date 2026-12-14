@@ -27,12 +27,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      - uses: kryptic-sh/actions/rust-setup@v0.6.0
         with:
-          toolchain: stable
           components: rustfmt
-          cache: false
-      - run: rustup update --no-self-update stable
+          cache: 'false'
       - run: cargo fmt --all --check
 
   clippy:
@@ -44,9 +42,12 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Not rust-setup: this job runs on macOS and Windows too, and the action
+      # is for Linux runners only. With no toolchain input the action installs
+      # what rust-toolchain.toml names; the update brings a runner's older
+      # preinstalled stable to the latest.
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
         with:
-          toolchain: stable
           components: clippy
           cache: false
       - run: rustup update --no-self-update stable
@@ -58,14 +59,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: kryptic-sh/actions/machete@v0.4.0
+      - uses: kryptic-sh/actions/machete@v0.6.0
 
   deny:
     name: cargo-deny
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: kryptic-sh/actions/cargo-deny@v0.4.0
+      - uses: kryptic-sh/actions/cargo-deny@v0.6.0
 
   audit:
     name: cargo-audit
@@ -74,7 +75,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The lockfile is not tracked (a library), and cargo-audit reads one.
       - run: cargo generate-lockfile
-      - uses: kryptic-sh/actions/cargo-audit@v0.4.0
+      - uses: kryptic-sh/actions/cargo-audit@v0.6.0
 
   test:
     name: test ${{ matrix.os }}
@@ -85,9 +86,9 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Not rust-setup, as in clippy: this job runs on macOS and Windows too.
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
         with:
-          toolchain: stable
           cache: false
       - run: rustup update --no-self-update stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -101,11 +102,9 @@ jobs:
       RUSTDOCFLAGS: '-D warnings'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      - uses: kryptic-sh/actions/rust-setup@v0.6.0
         with:
-          toolchain: stable
-          cache: false
-      - run: rustup update --no-self-update stable
+          cache: 'false'
       - run: cargo doc --no-deps --all-features
 
   msrv:
@@ -115,20 +114,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The oldest compiler Cargo.toml's rust-version promises, read from it so
       # the two cannot drift; a newer feature fails here even though every
-      # other job builds on stable. RUSTUP_TOOLCHAIN (exported to later steps)
-      # beats rust-toolchain.toml's `stable`, and rust-cache keys on it too.
+      # other job builds on stable. The toolchain input beats
+      # rust-toolchain.toml's `stable` on purpose, and rust-setup's cache
+      # keys on the compiler it installs.
       - id: msrv
         shell: bash
         run: |
           version=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
           test -n "$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "RUSTUP_TOOLCHAIN=$version" >> "$GITHUB_ENV"
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      - uses: kryptic-sh/actions/rust-setup@v0.6.0
         with:
           toolchain: ${{ steps.msrv.outputs.version }}
-          cache: false
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: rustc --version
       - run: cargo test --all-targets --all-features
 
@@ -148,13 +145,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      # crates-publish needs cargo 1.90 or later, which the stable that
+      # rust-setup installs is. No cache: the verify builds are one-offs.
+      - uses: kryptic-sh/actions/rust-setup@v0.6.0
         with:
-          toolchain: stable
-          cache: false
-      # crates-publish needs cargo 1.90 or later.
-      - run: rustup update --no-self-update stable
-      - uses: kryptic-sh/actions/crates-publish@v0.4.0
+          cache: 'false'
+      - uses: kryptic-sh/actions/crates-publish@v0.6.0
         with:
           dry-run: 'true'
 
@@ -167,15 +163,10 @@ jobs:
     steps:
       # The rehearsal runs only on pushes to main, so a skipped one (a pull
       # request, a tag) is not a failure; every other job must succeed.
-      - env:
-          NEEDS: ${{ toJSON(needs) }}
-        run: |
-          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          if ! echo "$NEEDS" | jq -e 'to_entries | all(.[]; .value.result == "success" or (.key == "rehearse-release" and .value.result == "skipped"))' >/dev/null; then
-            echo "A required check failed or was cancelled"
-            exit 1
-          fi
-          echo "Every check passed"
+      - uses: kryptic-sh/actions/ci-verdict@v0.6.0
+        with:
+          needs: ${{ toJSON(needs) }}
+          allow-skipped: rehearse-release
 
   # Release jobs run on a v* ref. A workflow_dispatch from a v* tag runs them
   # too, which is a re-run of a release. They need every check job directly,
@@ -192,12 +183,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      # crates-publish needs cargo 1.90 or later, which the stable that
+      # rust-setup installs is. Same settings as the rehearsal, so it builds
+      # with the same flags.
+      - uses: kryptic-sh/actions/rust-setup@v0.6.0
         with:
-          toolchain: stable
-          cache: false
-      # crates-publish needs cargo 1.90 or later.
-      - run: rustup update --no-self-update stable
+          cache: 'false'
       # Fail before the irreversible publish: the tag must be the crate's
       # version, and the changelog must have its section.
       - name: check the tag matches Cargo.toml
@@ -210,10 +201,10 @@ jobs:
             echo "tag $TAG does not match Cargo.toml version $crate"
             exit 1
           fi
-      - uses: kryptic-sh/actions/github-release@v0.4.0
+      - uses: kryptic-sh/actions/github-release@v0.6.0
         with:
           dry-run: 'true'
-      - uses: kryptic-sh/actions/crates-publish@v0.4.0
+      - uses: kryptic-sh/actions/crates-publish@v0.6.0
         with:
           token: ${{ secrets.CARGO_REGISTRY_TOKEN }}
       # The action returns once the sparse index lists the version; this reads
@@ -251,4 +242,4 @@ jobs:
           persist-credentials: false
       # A library: no files to attach, so the release is the changelog's
       # section for the tag and nothing else.
-      - uses: kryptic-sh/actions/github-release@v0.4.0
+      - uses: kryptic-sh/actions/github-release@v0.6.0

@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: kryptic-sh/actions/cargo-deny@v0.4.0
+      - uses: kryptic-sh/actions/cargo-deny@v0.6.0
 
   audit:
     name: cargo-audit
@@ -27,24 +27,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The lockfile is not tracked (a library), and cargo-audit reads one.
       - run: cargo generate-lockfile
-      - uses: kryptic-sh/actions/cargo-audit@v0.4.0
+      - uses: kryptic-sh/actions/cargo-audit@v0.6.0
 
   miri:
     name: Miri
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
-        with:
-          toolchain: nightly
-          components: miri
-          cache: false
-          rustflags: ''
-      - run: rustup update --no-self-update nightly
       # The crate forbids unsafe code, so this guards the arithmetic (overflow
       # and shift checks under the interpreter) rather than memory. The
       # integration tests in tests/ are slow under Miri; `ci.yml` runs them
       # without Miri. The property tests in the library run with fewer cases
       # here.
-      - run: cargo +nightly miri test --lib
-      - run: cargo +nightly miri test --doc
+      - uses: kryptic-sh/actions/miri@v0.6.0
+        with:
+          # Nightly moves every week, so a cache would never be reused.
+          cache: 'false'
+          tests: |
+            --lib
+            --doc
