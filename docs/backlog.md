@@ -77,11 +77,6 @@ Open work only. Delete an entry when it ships.
 - `cargo +1.85.0` was not run for the workspace (no such toolchain here); cargo
   locked ash's dependencies to versions that declare Rust 1.85 or older.
   `cargo deny`, `cargo machete` and `cargo audit` were not run locally either.
-- Release (for the release slice): the `publish-crates` job checks the tag
-  against the `heapr` version and confirms only `heapr` on crates.io, and
-  heapr-vulkan has its own version (0.1.0) while one changelog covers both
-  crates. The release slice must decide the tag scheme, extend the confirmation
-  step, and decide whether the changelog needs a section per crate.
 
 ## Project pages on kryptic.sh
 

@@ -25,10 +25,14 @@ need no GPU; the tests in `tests/` are ignored and run on one with
 `cargo test -p heapr-vulkan -- --ignored --test-threads 1` (`HEAPR_VK_DEVICE`
 picks the device).
 
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md).
+
 ## Minimum Rust version
 
 1.85, as heapr's.
 
 ## License
 
-MIT, see [LICENSE](../LICENSE).
+MIT, see [LICENSE](LICENSE).
