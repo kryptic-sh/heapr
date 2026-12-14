@@ -38,7 +38,9 @@ jobs:
       # and shift checks under the interpreter) rather than memory. The
       # integration tests in tests/ are slow under Miri; `ci.yml` runs them
       # without Miri. The property tests in the library run with fewer cases
-      # here.
+      # here. The action passes each line below to `cargo miri test` as it is,
+      # and without --workspace that is the root package only: Miri runs heapr,
+      # not heapr-vulkan, which is FFI that Miri cannot run.
       - uses: kryptic-sh/actions/miri@v0.6.0
         with:
           # Nightly moves every week, so a cache would never be reused.

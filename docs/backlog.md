@@ -37,23 +37,51 @@ Open work only. Delete an entry when it ships.
   public; `HeapBackend::create_block` takes `kind: BlockKind<'_, DedicatedTo>`
   (plan 36 still says `dedicated: Option<&Self::DedicatedTo>`); `Commit` has a
   `Personal(u64)` variant; `Allocation::kind()` returns an `AllocationKind`; and
-  `Heap::type_stats` and `Heap::types` give a `TypeStats` per memory type.
-  Update the plan when S2 starts.
+  `Heap::type_stats` and `Heap::types` give a `TypeStats` per memory type. S2
+  settled more that the plan should say: `heapr-vulkan`'s `DedicatedTo` is a
+  `DedicatedBuffer { buffer, size }` built through an `unsafe` constructor (the
+  backend refuses a dedicated block whose size is not the buffer's requirement
+  size), the backend refuses any block bigger than its type's heap
+  (`VkErr::HeapTooSmall`, permanent for the type), and `VkPolicy` caps its block
+  size at the type's heap size, both beyond gpu-allocator. Update the plan.
 - S1 settled the good-fit question: `alloc` fails only when no free range holds
   the size at its aligned offset, at a cost not measured (see above). Plan 36's
   S1 property text still describes the class-rounded failure rule and needs
   restating.
 - The slot model is copied from gpu-allocator 0.28.0 (`src/vulkan/mod.rs`,
   `MemoryType::allocate` and `free`). The personal-block test is copied
-  (`Commit::Personal`); the block schedule is policy and waits for S2.
+  (`Commit::Personal`); the block schedule is `heapr-vulkan`'s `VkPolicy`, which
+  differs from gpu-allocator's as listed above.
 - `Heap` is a plain value: the caller holds the lock that makes `admit` run
   under it.
 
-## Left out of v0.1.0
+## Left out of heapr and heapr-vulkan 0.1
 
-- Pools, size classes and granularity for images, and the Vulkan adapter. Each
-  comes in with infr's plan 36 (S2 onward); `Policy::on_pressure` is declined
-  (below).
+- Pools, size classes, and granularity and image memory classes for images
+  (`heapr-vulkan` makes buffer memory only: no `bufferImageGranularity`, no
+  linear/optimal split). Each comes in with infr's plan 36 (S3 onward);
+  `Policy::on_pressure` is declined (below).
+- A lock. `heapr-vulkan` documents that there is none; the caller wraps the
+  `Heap` in the lock its `admit` closure should run under.
+
+## heapr-vulkan: not verified
+
+- `VkBackend::create_block`'s chaining of `MemoryAllocateFlagsInfo` and
+  `MemoryDedicatedAllocateInfo`, and a leak in `destroy_block`, are not
+  observable on the GPU tests without the validation layers or a memory-budget
+  query: mutating them out left the GPU tests green. Run the tests with
+  `VK_LAYER_KHRONOS_validation` once to cover them.
+- The `HEAPR_VK_DEVICE` GPU tests ran on the RX 9060 XT and the Ryzen 7600 iGPU
+  (Windows). No NVIDIA, Intel or Linux device, and no layout with a non-coherent
+  host type, ran; those layouts are covered by synthetic memory properties only.
+- `cargo +1.85.0` was not run for the workspace (no such toolchain here); cargo
+  locked ash's dependencies to versions that declare Rust 1.85 or older.
+  `cargo deny`, `cargo machete` and `cargo audit` were not run locally either.
+- Release (for the release slice): the `publish-crates` job checks the tag
+  against the `heapr` version and confirms only `heapr` on crates.io, and
+  heapr-vulkan has its own version (0.1.0) while one changelog covers both
+  crates. The release slice must decide the tag scheme, extend the confirmation
+  step, and decide whether the changelog needs a section per crate.
 
 ## Project pages on kryptic.sh
 

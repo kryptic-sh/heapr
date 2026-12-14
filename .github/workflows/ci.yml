@@ -52,7 +52,8 @@ jobs:
           cache: false
       - run: rustup update --no-self-update stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo clippy --all-targets --all-features -- -D warnings
+      - run:
+          cargo clippy --workspace --all-targets --all-features -- -D warnings
 
   machete:
     name: cargo-machete (unused deps)
@@ -92,8 +93,9 @@ jobs:
           cache: false
       - run: rustup update --no-self-update stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # Runs the unit, integration and doc tests.
-      - run: cargo test --all-features --no-fail-fast
+      # Runs the unit, integration and doc tests of every workspace member. The GPU
+      # tests of heapr-vulkan are ignored: CI has no GPU.
+      - run: cargo test --workspace --all-features --no-fail-fast
 
   doc:
     name: rustdoc
@@ -105,7 +107,7 @@ jobs:
       - uses: kryptic-sh/actions/rust-setup@v0.6.0
         with:
           cache: 'false'
-      - run: cargo doc --no-deps --all-features
+      - run: cargo doc --workspace --no-deps --all-features
 
   msrv:
     name: msrv (rust-version)
@@ -127,7 +129,7 @@ jobs:
         with:
           toolchain: ${{ steps.msrv.outputs.version }}
       - run: rustc --version
-      - run: cargo test --all-targets --all-features
+      - run: cargo test --workspace --all-targets --all-features
 
   # Rehearses the publish on every push to main: the crate must package and
   # pass `cargo publish --dry-run`, until its version is on crates.io; after

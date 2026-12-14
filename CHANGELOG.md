@@ -26,6 +26,25 @@ and this project adheres to
 
 ### Added
 
+- `heapr-vulkan` 0.1.0, a new workspace member: the Vulkan adapter over ash
+  0.38. `Location` (`GpuOnly`, `CpuToGpu`, `GpuToCpu`) and `memory_type_for`
+  pick a memory type as gpu-allocator 0.28 does (preferred flags, then required
+  flags, in index order, within `memory_type_count`). `VkBackend` is the
+  `HeapBackend`: it chains the device-address flag when asked, chains the buffer
+  for dedicated blocks only, maps host-visible blocks whole, and counts live
+  blocks per type and kind (`live_blocks`, `BlockCounts`); `VkBackend::new` is
+  `unsafe`, and so is `DedicatedBuffer::new`, which pairs a dedicated block's
+  buffer with its requirement size (a block of another size is refused,
+  `VkErr::DedicatedSizeMismatch`). `VkPolicy` and `AllocationSizes` are the
+  `Policy`: 4 MiB blocks doubling to 256 MiB for device memory and 64 MiB for
+  host-visible memory, at most `maxMemoryAllocationSize` and at most the size of
+  the type's memory heap (beyond gpu-allocator), keeping the last empty block of
+  a type. `allocate` does one buffer's allocation through a `Heap`, with the
+  heap-size check and gpu-allocator's `CpuToGpu` retry in host memory, except
+  that the backend refuses any block bigger than its type's heap
+  (`VkErr::HeapTooSmall`) where gpu-allocator's retry would call the driver.
+  `VkErr` names the failures. It has no lock and no images, granularity or
+  pools. The repository's one changelog covers both crates.
 - Personal blocks, as gpu-allocator makes them: a shared request whose size is
   strictly greater than `Policy::block_size(memory_type, open_blocks, size)`
   gets a block of its own size (`Commit::Personal`, `new_bytes` is the size). It

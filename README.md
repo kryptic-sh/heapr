@@ -39,7 +39,8 @@ range.free(a);
 assert_eq!(range.stats().free_ranges, 1);
 ```
 
-Not in it yet: pools, memory classes for images and a Vulkan adapter. Each waits
+The Vulkan adapter is the [`heapr-vulkan`](heapr-vulkan) crate in this
+repository. Not in either yet: pools and memory classes for images. Each waits
 for a user that needs it. An eviction hook is declined: it would run under the
 heap lock and evict back into the same heap.
 

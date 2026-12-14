@@ -1,0 +1,197 @@
+use ash::vk;
+
+/// Where a buffer's memory should live, as gpu-allocator's `MemoryLocation` says it.
+///
+/// ```
+/// use heapr_vulkan::Location;
+///
+/// assert_ne!(Location::GpuOnly, Location::CpuToGpu);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Location {
+    /// Device-local memory the host does not touch (weights, activations).
+    GpuOnly,
+    /// Host-written memory the GPU reads (staging, uniforms): device-local too where there is such
+    /// a type.
+    CpuToGpu,
+    /// Host-read memory the GPU writes (read-back): cached too where there is such a type.
+    GpuToCpu,
+}
+
+const HOST_VISIBLE_COHERENT: vk::MemoryPropertyFlags = vk::MemoryPropertyFlags::from_raw(
+    vk::MemoryPropertyFlags::HOST_VISIBLE.as_raw()
+        | vk::MemoryPropertyFlags::HOST_COHERENT.as_raw(),
+);
+
+impl Location {
+    /// The flags tried first.
+    fn preferred(self) -> vk::MemoryPropertyFlags {
+        match self {
+            Self::GpuOnly => vk::MemoryPropertyFlags::DEVICE_LOCAL,
+            Self::CpuToGpu => HOST_VISIBLE_COHERENT | vk::MemoryPropertyFlags::DEVICE_LOCAL,
+            Self::GpuToCpu => HOST_VISIBLE_COHERENT | vk::MemoryPropertyFlags::HOST_CACHED,
+        }
+    }
+
+    /// The flags tried when no type has the preferred ones.
+    fn required(self) -> vk::MemoryPropertyFlags {
+        match self {
+            Self::GpuOnly => vk::MemoryPropertyFlags::DEVICE_LOCAL,
+            Self::CpuToGpu | Self::GpuToCpu => HOST_VISIBLE_COHERENT,
+        }
+    }
+}
+
+/// The first memory type, in index order, that `type_bits` allows and whose flags contain `flags`.
+/// Only the first `memory_type_count` entries of `props` exist.
+fn find_type(
+    props: &vk::PhysicalDeviceMemoryProperties,
+    type_bits: u32,
+    flags: vk::MemoryPropertyFlags,
+) -> Option<u32> {
+    let count = (props.memory_type_count as usize).min(props.memory_types.len());
+    (0..count)
+        .find(|&i| {
+            // A type index is below 32 (`VK_MAX_MEMORY_TYPES`), so the shift cannot overflow.
+            type_bits & (1 << i) != 0 && props.memory_types[i].property_flags.contains(flags)
+        })
+        .map(|i| i as u32)
+}
+
+/// The memory type for `loc` among those `type_bits` (from `vk::MemoryRequirements`) allows: the
+/// first type, in index order, whose flags contain the location's preferred flags, else the first
+/// whose flags contain its required flags, as gpu-allocator 0.28 picks.
+///
+/// | location | preferred | required |
+/// | --- | --- | --- |
+/// | `GpuOnly` | `DEVICE_LOCAL` | `DEVICE_LOCAL` |
+/// | `CpuToGpu` | `HOST_VISIBLE \| HOST_COHERENT \| DEVICE_LOCAL` | `HOST_VISIBLE \| HOST_COHERENT` |
+/// | `GpuToCpu` | `HOST_VISIBLE \| HOST_COHERENT \| HOST_CACHED` | `HOST_VISIBLE \| HOST_COHERENT` |
+///
+/// ```
+/// use ash::vk;
+/// use heapr_vulkan::{Location, memory_type_for};
+///
+/// let mut props = vk::PhysicalDeviceMemoryProperties::default();
+/// props.memory_type_count = 1;
+/// props.memory_types[0].property_flags = vk::MemoryPropertyFlags::DEVICE_LOCAL;
+/// assert_eq!(memory_type_for(&props, Location::GpuOnly, 1), Some(0));
+/// assert_eq!(memory_type_for(&props, Location::CpuToGpu, 1), None);
+/// ```
+#[must_use]
+pub fn memory_type_for(
+    props: &vk::PhysicalDeviceMemoryProperties,
+    loc: Location,
+    type_bits: u32,
+) -> Option<u32> {
+    find_type(props, type_bits, loc.preferred())
+        .or_else(|| find_type(props, type_bits, loc.required()))
+}
+
+/// The first type `type_bits` allows that is `HOST_VISIBLE | HOST_COHERENT`: where a
+/// [`CpuToGpu`](Location::CpuToGpu) allocation goes when its first attempt fails.
+pub(crate) fn host_coherent_type(
+    props: &vk::PhysicalDeviceMemoryProperties,
+    type_bits: u32,
+) -> Option<u32> {
+    find_type(props, type_bits, HOST_VISIBLE_COHERENT)
+}
+
+/// Synthetic memory properties whose types have `types` as their flags, in order.
+#[cfg(test)]
+pub(crate) fn test_props(types: &[vk::MemoryPropertyFlags]) -> vk::PhysicalDeviceMemoryProperties {
+    let mut p = vk::PhysicalDeviceMemoryProperties {
+        memory_type_count: types.len() as u32,
+        ..Default::default()
+    };
+    for (i, flags) in types.iter().enumerate() {
+        p.memory_types[i].property_flags = *flags;
+    }
+    p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DL: vk::MemoryPropertyFlags = vk::MemoryPropertyFlags::DEVICE_LOCAL;
+    const HV: vk::MemoryPropertyFlags = vk::MemoryPropertyFlags::HOST_VISIBLE;
+    const HC: vk::MemoryPropertyFlags = vk::MemoryPropertyFlags::HOST_COHERENT;
+    const CA: vk::MemoryPropertyFlags = vk::MemoryPropertyFlags::HOST_CACHED;
+
+    const ALL: u32 = u32::MAX;
+
+    /// Device-local, host-visible and coherent (system RAM), a ReBAR window, host-cached RAM.
+    fn discrete() -> vk::PhysicalDeviceMemoryProperties {
+        test_props(&[DL, HV | HC, DL | HV | HC, HV | HC | CA])
+    }
+
+    #[test]
+    fn a_discrete_layout_picks_vram_staging_in_rebar_and_cached_readback() {
+        let p = discrete();
+        assert_eq!(memory_type_for(&p, Location::GpuOnly, ALL), Some(0));
+        assert_eq!(memory_type_for(&p, Location::CpuToGpu, ALL), Some(2));
+        assert_eq!(memory_type_for(&p, Location::GpuToCpu, ALL), Some(3));
+    }
+
+    #[test]
+    fn a_unified_layout_takes_the_first_type_with_the_flags() {
+        let p = test_props(&[DL, DL | HV | HC, DL | HV | HC | CA]);
+        assert_eq!(memory_type_for(&p, Location::GpuOnly, ALL), Some(0));
+        assert_eq!(memory_type_for(&p, Location::CpuToGpu, ALL), Some(1));
+        assert_eq!(memory_type_for(&p, Location::GpuToCpu, ALL), Some(2));
+    }
+
+    #[test]
+    fn without_host_cached_a_readback_falls_back_to_the_required_flags() {
+        let p = test_props(&[DL, DL | HV | HC, HV | HC]);
+        assert_eq!(memory_type_for(&p, Location::GpuToCpu, ALL), Some(1));
+    }
+
+    #[test]
+    fn without_a_device_local_host_type_staging_falls_back_to_host_memory() {
+        let p = test_props(&[DL, HV | HC | CA, HV | HC]);
+        assert_eq!(memory_type_for(&p, Location::CpuToGpu, ALL), Some(1));
+    }
+
+    #[test]
+    fn a_host_type_that_is_not_coherent_is_never_chosen() {
+        let p = test_props(&[DL, HV, HV | CA]);
+        assert_eq!(memory_type_for(&p, Location::CpuToGpu, ALL), None);
+        assert_eq!(memory_type_for(&p, Location::GpuToCpu, ALL), None);
+    }
+
+    #[test]
+    fn type_bits_mask_the_candidates() {
+        let p = discrete();
+        assert_eq!(memory_type_for(&p, Location::CpuToGpu, 0b0010), Some(1));
+        assert_eq!(memory_type_for(&p, Location::GpuOnly, 0b0100), Some(2));
+        assert_eq!(memory_type_for(&p, Location::GpuOnly, 0b0010), None);
+        assert_eq!(memory_type_for(&p, Location::GpuOnly, 0), None);
+    }
+
+    #[test]
+    fn entries_past_memory_type_count_do_not_exist() {
+        let mut p = discrete();
+        // Type 4 would match `GpuOnly` if the array were read whole.
+        p.memory_types[4].property_flags = DL;
+        p.memory_type_count = 4;
+        assert_eq!(memory_type_for(&p, Location::GpuOnly, 0b1_0000), None);
+        p.memory_type_count = 5;
+        assert_eq!(memory_type_for(&p, Location::GpuOnly, 0b1_0000), Some(4));
+    }
+
+    #[test]
+    fn the_host_coherent_fallback_skips_a_host_type_that_is_not_coherent() {
+        let p = test_props(&[HV, HV | HC]);
+        assert_eq!(host_coherent_type(&p, ALL), Some(1));
+    }
+
+    #[test]
+    fn the_host_coherent_fallback_ignores_device_local_and_cached() {
+        let p = discrete();
+        assert_eq!(host_coherent_type(&p, ALL), Some(1));
+        assert_eq!(host_coherent_type(&p, 0b1000), Some(3));
+        assert_eq!(host_coherent_type(&p, 0b0001), None);
+    }
+}
