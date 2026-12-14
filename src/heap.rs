@@ -6,17 +6,47 @@ use core::fmt;
 
 use crate::tlsf::{Region, TlsfRange, next_owner};
 
+/// What a block is for, as [`HeapBackend::create_block`] is told.
+///
+/// ```
+/// use heapr::BlockKind;
+///
+/// let kind = BlockKind::Dedicated(&7u32);
+/// assert_eq!(kind, BlockKind::Dedicated(&7));
+/// assert_ne!(kind, BlockKind::Personal);
+/// ```
+#[derive(Debug, PartialEq, Eq)]
+pub enum BlockKind<'a, D> {
+    /// A block that many allocations share.
+    Shared,
+    /// A block the heap makes for one shared request that is bigger than the [policy's block
+    /// size](Policy::block_size): its size is the request's. It chains no dedicated-allocation
+    /// info.
+    Personal,
+    /// A block made for one buffer the caller asked a [dedicated](Request::dedicated) block for,
+    /// with the value it gave.
+    Dedicated(&'a D),
+}
+
+impl<D> Clone for BlockKind<'_, D> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<D> Copy for BlockKind<'_, D> {}
+
 /// The thin adapter between the heap and a GPU API: it makes and destroys blocks and nothing else.
 ///
 /// ```
-/// use heapr::HeapBackend;
+/// use heapr::{BlockKind, HeapBackend};
 ///
 /// struct Counting(u32);
 /// impl HeapBackend for Counting {
 ///     type Block = u32;
 ///     type Err = ();
 ///     type DedicatedTo = ();
-///     fn create_block(&mut self, _: u32, _: u64, _: Option<&()>) -> Result<u32, ()> {
+///     fn create_block(&mut self, _: u32, _: u64, _: BlockKind<'_, ()>) -> Result<u32, ()> {
 ///         self.0 += 1;
 ///         Ok(self.0)
 ///     }
@@ -26,7 +56,7 @@ use crate::tlsf::{Region, TlsfRange, next_owner};
 ///     }
 /// }
 ///
-/// assert_eq!(Counting(0).create_block(0, 64, None), Ok(1));
+/// assert_eq!(Counting(0).create_block(0, 64, BlockKind::Shared), Ok(1));
 /// ```
 pub trait HeapBackend {
     /// What the backend calls one block, such as a device memory handle.
@@ -38,8 +68,10 @@ pub trait HeapBackend {
     /// chain in `VkMemoryDedicatedAllocateInfo`).
     type DedicatedTo;
 
-    /// Make a block of `size` bytes in `memory_type`. `dedicated` is `Some` for a block made for
-    /// one buffer, and `None` for a shared block.
+    /// Make a block of `size` bytes in `memory_type`; `kind` says what the block is for (a
+    /// personal and a dedicated block are each their own device memory, so a backend that counts
+    /// allocations counts them apart from the shared blocks, and only a dedicated one chains a
+    /// dedicated-allocation info).
     ///
     /// # Errors
     ///
@@ -48,7 +80,7 @@ pub trait HeapBackend {
         &mut self,
         memory_type: u32,
         size: u64,
-        dedicated: Option<&Self::DedicatedTo>,
+        kind: BlockKind<'_, Self::DedicatedTo>,
     ) -> Result<Self::Block, Self::Err>;
 
     /// Destroy a block. The heap calls it on the clean path only: for a block nothing is allocated
@@ -82,10 +114,12 @@ pub trait HeapBackend {
 /// ```
 pub trait Policy {
     /// The size of the block to open when no open block of `memory_type` holds a request of
-    /// `request` bytes; `open_blocks` is how many shared blocks of that type are open.
+    /// `request` bytes; `open_blocks` is how many shared blocks of that type are open. The heap
+    /// asks it for every shared request, before it searches the open blocks.
     ///
-    /// The heap opens a block of at least `request` bytes whatever this returns, so a policy may
-    /// answer `request` itself to open a block sized to the need, for instance when the memory
+    /// A request bigger than the answer gets a [personal](Commit::Personal) block of its own size
+    /// instead, and the open blocks are not searched, as in gpu-allocator. A policy may answer
+    /// `request` itself to open a shared block sized to the need, for instance when the memory
     /// that is left is too little for a whole block. A fresh block starts at offset 0, so the
     /// request's alignment needs no room. The policy and the `admit` closure of [`Heap::alloc`]
     /// own any budget: the heap has none.
@@ -95,7 +129,8 @@ pub trait Policy {
     /// `block_size` is the emptied block's size, `open_blocks` the shared blocks open in that type
     /// (this one included) and `empty_bytes` the bytes held by the type's empty blocks (this one
     /// included). Keeping the last block of a type is `open_blocks == 1`. [`Heap::trim`] destroys
-    /// what was kept. A dedicated block is always destroyed when its allocation is freed.
+    /// what was kept. A personal or dedicated block is always destroyed when its allocation is
+    /// freed.
     fn retain_empty(
         &self,
         memory_type: u32,
@@ -108,10 +143,10 @@ pub trait Policy {
 /// A request to [`Heap::alloc`] or [`Heap::plan`].
 ///
 /// ```
-/// use heapr::{HeapBackend, Request};
+/// use heapr::{BlockKind, HeapBackend, Request};
 ///
 /// # struct B; impl HeapBackend for B { type Block = (); type Err = (); type DedicatedTo = u32;
-/// # fn create_block(&mut self, _: u32, _: u64, _: Option<&u32>) -> Result<(), ()> { Ok(()) }
+/// # fn create_block(&mut self, _: u32, _: u64, _: BlockKind<'_, u32>) -> Result<(), ()> { Ok(()) }
 /// # fn destroy_block(&mut self, _: ()) {}
 /// # fn mapped_ptr(&self, _: &()) -> Option<*mut u8> { None } }
 /// let shared = Request::<B>::shared(1, 4096, 256);
@@ -187,11 +222,17 @@ where
 ///
 /// assert_eq!(Commit::InOpenBlock.new_bytes(), 0);
 /// assert_eq!(Commit::NewBlock { block_size: 128, request: 20 }.new_bytes(), 128);
+/// assert_eq!(Commit::Personal(500).new_bytes(), 500);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Commit {
-    /// A block of the request's own, of this many bytes.
+    /// A block of the request's own, of this many bytes, because the caller
+    /// [asked](Request::dedicated) for one.
     Own(u64),
+    /// A personal block of this many bytes (the request's size): the request is bigger than the
+    /// [policy's block size](Policy::block_size), so it gets a block of its own, which is not a
+    /// shared block and is destroyed when the allocation is freed.
+    Personal(u64),
     /// A range in a block that is already open: no memory is asked of the backend.
     InOpenBlock,
     /// A new shared block of `block_size` bytes, of which `request` bytes go to this request.
@@ -208,7 +249,7 @@ impl Commit {
     #[must_use]
     pub fn new_bytes(&self) -> u64 {
         match *self {
-            Self::Own(size) => size,
+            Self::Own(size) | Self::Personal(size) => size,
             Self::InOpenBlock => 0,
             Self::NewBlock { block_size, .. } => block_size,
         }
@@ -301,13 +342,31 @@ impl BlockId {
     }
 }
 
+/// How an [`Allocation`] is placed, from [`Allocation::kind`].
+///
+/// ```
+/// use heapr::AllocationKind;
+///
+/// assert_ne!(AllocationKind::Personal, AllocationKind::Dedicated);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AllocationKind {
+    /// A range of a shared block.
+    Shared,
+    /// A block of its own that the heap made because the request was bigger than the policy's
+    /// block size ([`Commit::Personal`]).
+    Personal,
+    /// A block of its own that the caller asked for ([`Request::dedicated`]).
+    Dedicated,
+}
+
 /// A live allocation, to be given back to [`Heap::free`]. It is not `Clone`, so it can be freed
 /// only once; dropping it without freeing leaves its range in use for good.
 ///
 /// ```
 /// # use heapr::*;
 /// # struct B; impl HeapBackend for B { type Block = (); type Err = (); type DedicatedTo = ();
-/// # fn create_block(&mut self, _: u32, _: u64, _: Option<&()>) -> Result<(), ()> { Ok(()) }
+/// # fn create_block(&mut self, _: u32, _: u64, _: BlockKind<'_, ()>) -> Result<(), ()> { Ok(()) }
 /// # fn destroy_block(&mut self, _: ()) {}
 /// # fn mapped_ptr(&self, _: &()) -> Option<*mut u8> { None } }
 /// # struct P; impl Policy for P { fn block_size(&self, _: u32, _: usize, _: u64) -> u64 { 1024 }
@@ -324,7 +383,8 @@ pub struct Allocation {
     memory_type: u32,
     offset: u64,
     size: u64,
-    /// `None` for a dedicated block, where the whole block is the allocation.
+    kind: AllocationKind,
+    /// `None` for a personal or dedicated block, where the whole block is the allocation.
     region: Option<Region>,
 }
 
@@ -353,10 +413,21 @@ impl Allocation {
         self.size
     }
 
-    /// Whether it has a block of its own.
+    /// Whether the caller asked for a block of its own ([`Request::dedicated`]). A [personal
+    /// block](AllocationKind::Personal) is also a block of the allocation's own, but this is
+    /// `false` for it, as gpu-allocator's `is_dedicated` is: counters of pooled and dedicated
+    /// allocations that follow it count a personal block as pooled. Use [`kind`](Self::kind) to
+    /// tell the three apart.
     #[must_use]
     pub fn is_dedicated(&self) -> bool {
-        self.region.is_none()
+        self.kind == AllocationKind::Dedicated
+    }
+
+    /// How the allocation is placed: in a shared block, in a personal block or in a dedicated
+    /// one.
+    #[must_use]
+    pub fn kind(&self) -> AllocationKind {
+        self.kind
     }
 }
 
@@ -367,7 +438,7 @@ impl Allocation {
 /// ```
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HeapStats {
-    /// Blocks open, shared and dedicated.
+    /// Blocks open: shared, personal and dedicated.
     pub blocks: usize,
     /// Of those, shared blocks that nothing is allocated from (kept by the policy).
     pub empty_blocks: usize,
@@ -375,6 +446,33 @@ pub struct HeapStats {
     pub block_bytes: u64,
     /// Bytes allocated: the sizes of the live allocations.
     pub used_bytes: u64,
+}
+
+/// What one memory type holds, from [`Heap::type_stats`]. [`HeapStats`] is these summed over
+/// [`Heap::types`].
+///
+/// ```
+/// assert_eq!(heapr::TypeStats::default().shared_blocks, 0);
+/// ```
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TypeStats {
+    /// Shared blocks open, empty ones included: the `open_blocks` the policy sees.
+    pub shared_blocks: usize,
+    /// Of those, the ones nothing is allocated from (kept by the policy).
+    pub empty_blocks: usize,
+    /// Bytes of the shared blocks.
+    pub shared_bytes: u64,
+    /// Bytes of the shared blocks that live allocations hold: the sum of their sizes, as
+    /// [`RangeStats::used`](crate::RangeStats::used) counts it.
+    pub shared_used: u64,
+    /// Personal blocks open, one per live personal allocation.
+    pub personal_blocks: usize,
+    /// Bytes of the personal blocks, all in use.
+    pub personal_bytes: u64,
+    /// Dedicated blocks open, one per live dedicated allocation.
+    pub dedicated_blocks: usize,
+    /// Bytes of the dedicated blocks, all in use.
+    pub dedicated_bytes: u64,
 }
 
 struct Shared<B> {
@@ -389,7 +487,10 @@ struct Own<B> {
 
 enum Block<B> {
     Shared(Shared<B>),
+    /// A dedicated block, which the caller asked for.
     Own(Own<B>),
+    /// A personal block, which the heap made for a request bigger than the policy's block size.
+    Personal(Own<B>),
 }
 
 /// A place for one block. It outlives its block: a slot is never removed, and `generation` is
@@ -446,6 +547,10 @@ impl<B> TypeSlots<B> {
 ///   first**, and takes the first that holds it;
 /// - a new shared block goes in the **last** empty slot, or after the last slot if none is empty;
 /// - a dedicated block goes in the **first** empty slot, or after the last slot if none is empty;
+/// - so does a personal block, the one made for a shared request whose size is more than the
+///   [policy's block size](Policy::block_size), which gpu-allocator tests before it searches the
+///   open blocks. It is not a shared block: it is not in [`open_blocks`](Self::open_blocks), it
+///   holds no other allocation and it is destroyed when its allocation is freed;
 /// - a slot is emptied when its block is destroyed.
 ///
 /// The heap does no locking: the caller owns it behind whatever lock it has, so `admit` runs
@@ -490,15 +595,17 @@ impl<A: HeapBackend, P: Policy> Heap<A, P> {
         &self.policy
     }
 
-    /// Shared blocks open in `memory_type`, empty ones included, dedicated ones not: the
-    /// `open_blocks` the policy sees.
+    /// Shared blocks open in `memory_type`, empty ones included; personal and dedicated blocks
+    /// are not counted. This is the `open_blocks` the policy sees.
     #[must_use]
     pub fn open_blocks(&self, memory_type: u32) -> usize {
         self.types.get(&memory_type).map_or(0, |t| t.shared)
     }
 
     /// What [`alloc`](Self::alloc) would commit for this request, changing nothing: the dry run
-    /// that lets a budget guard run before the allocation, without a mirror of the heap.
+    /// that lets a budget guard run before the allocation, without a mirror of the heap. For a
+    /// shared request it asks the policy's [`block_size`](Policy::block_size) first: a request
+    /// bigger than the answer is [`Commit::Personal`], and only then are the open blocks searched.
     ///
     /// # Errors
     ///
@@ -507,7 +614,8 @@ impl<A: HeapBackend, P: Policy> Heap<A, P> {
     /// ```
     /// # use heapr::*;
     /// # struct B; impl HeapBackend for B { type Block = (); type Err = (); type DedicatedTo = ();
-    /// # fn create_block(&mut self, _: u32, _: u64, _: Option<&()>) -> Result<(), ()> { Ok(()) }
+    /// # fn create_block(&mut self, _: u32, _: u64, _: BlockKind<'_, ()>)
+    /// #     -> Result<(), ()> { Ok(()) }
     /// # fn destroy_block(&mut self, _: ()) {}
     /// # fn mapped_ptr(&self, _: &()) -> Option<*mut u8> { None } }
     /// # struct P; impl Policy for P { fn block_size(&self, _: u32, _: usize, _: u64) -> u64 { 1024 }
@@ -524,6 +632,13 @@ impl<A: HeapBackend, P: Policy> Heap<A, P> {
             return Ok(Commit::Own(req.size));
         }
         let open = self.types.get(&req.memory_type);
+        let open_blocks = open.map_or(0, |t| t.shared);
+        let block_size = self
+            .policy
+            .block_size(req.memory_type, open_blocks, req.size);
+        if req.size > block_size {
+            return Ok(Commit::Personal(req.size));
+        }
         let fits = open.is_some_and(|t| {
             t.slots.iter().rev().any(|slot| match &slot.block {
                 Some(Block::Shared(b)) => b.range.fits(req.size, req.align),
@@ -533,11 +648,6 @@ impl<A: HeapBackend, P: Policy> Heap<A, P> {
         if fits {
             return Ok(Commit::InOpenBlock);
         }
-        let open_blocks = open.map_or(0, |t| t.shared);
-        let block_size = self
-            .policy
-            .block_size(req.memory_type, open_blocks, req.size)
-            .max(req.size);
         Ok(Commit::NewBlock {
             block_size,
             request: req.size,
@@ -566,25 +676,48 @@ impl<A: HeapBackend, P: Policy> Heap<A, P> {
         admit(&commit).map_err(HeapErr::Refused)?;
         let memory_type = req.memory_type;
         let heap = self.id;
-        let made = |block: BlockId, offset: u64, size: u64, region: Option<Region>| Allocation {
+        let made = |block: BlockId,
+                    offset: u64,
+                    size: u64,
+                    kind: AllocationKind,
+                    region: Option<Region>| Allocation {
             heap,
             block,
             memory_type,
             offset,
             size,
+            kind,
             region,
         };
         match commit {
             Commit::Own(size) => {
+                let dedicated = req
+                    .dedicated
+                    .as_ref()
+                    .expect("heapr: the plan is Own only for a dedicated request");
                 let backing = self
                     .backend
-                    .create_block(memory_type, size, req.dedicated.as_ref())
+                    .create_block(memory_type, size, BlockKind::Dedicated(dedicated))
                     .map_err(HeapErr::Backend)?;
                 let slots = self.types.entry(memory_type).or_insert_with(TypeSlots::new);
                 let first_empty = slots.slots.iter().position(|s| s.block.is_none());
                 let block =
                     slots.place(memory_type, first_empty, Block::Own(Own { backing, size }));
-                Ok(made(block, 0, size, None))
+                Ok(made(block, 0, size, AllocationKind::Dedicated, None))
+            }
+            Commit::Personal(size) => {
+                let backing = self
+                    .backend
+                    .create_block(memory_type, size, BlockKind::Personal)
+                    .map_err(HeapErr::Backend)?;
+                let slots = self.types.entry(memory_type).or_insert_with(TypeSlots::new);
+                let first_empty = slots.slots.iter().position(|s| s.block.is_none());
+                let block = slots.place(
+                    memory_type,
+                    first_empty,
+                    Block::Personal(Own { backing, size }),
+                );
+                Ok(made(block, 0, size, AllocationKind::Personal, None))
             }
             Commit::InOpenBlock => {
                 let found = self.types.get_mut(&memory_type).and_then(|t| {
@@ -603,12 +736,18 @@ impl<A: HeapBackend, P: Policy> Heap<A, P> {
                 });
                 let (block, region) =
                     found.expect("heapr: the plan found a range the commit did not");
-                Ok(made(block, region.offset, region.size, Some(region)))
+                Ok(made(
+                    block,
+                    region.offset,
+                    region.size,
+                    AllocationKind::Shared,
+                    Some(region),
+                ))
             }
             Commit::NewBlock { block_size, .. } => {
                 let backing = self
                     .backend
-                    .create_block(memory_type, block_size, None)
+                    .create_block(memory_type, block_size, BlockKind::Shared)
                     .map_err(HeapErr::Backend)?;
                 let mut range = TlsfRange::new(block_size);
                 let region = range
@@ -621,13 +760,19 @@ impl<A: HeapBackend, P: Policy> Heap<A, P> {
                     last_empty,
                     Block::Shared(Shared { backing, range }),
                 );
-                Ok(made(block, region.offset, region.size, Some(region)))
+                Ok(made(
+                    block,
+                    region.offset,
+                    region.size,
+                    AllocationKind::Shared,
+                    Some(region),
+                ))
             }
         }
     }
 
-    /// Give an allocation back. A dedicated block is destroyed. A shared range is merged with its
-    /// free neighbours, and if that empties its block the policy's
+    /// Give an allocation back. A dedicated or personal block is destroyed. A shared range is
+    /// merged with its free neighbours, and if that empties its block the policy's
     /// [`retain_empty`](Policy::retain_empty) says whether to keep the block.
     ///
     /// The range is reused by the next request at once, so the caller frees only memory the GPU
@@ -650,7 +795,7 @@ impl<A: HeapBackend, P: Policy> Heap<A, P> {
             .expect("heapr: checked above");
         let slot = block.slot();
         let Some(region) = region else {
-            let Block::Own(own) = slots.take(slot) else {
+            let (Block::Own(own) | Block::Personal(own)) = slots.take(slot) else {
                 unreachable!("heapr: checked above")
             };
             self.backend.destroy_block(own.backing);
@@ -715,7 +860,7 @@ impl<A: HeapBackend, P: Policy> Heap<A, P> {
         let slots = &self.types[&allocation.memory_type];
         match &slots.slots[allocation.block.slot()].block {
             Some(Block::Shared(b)) => &b.backing,
-            Some(Block::Own(b)) => &b.backing,
+            Some(Block::Own(b) | Block::Personal(b)) => &b.backing,
             None => unreachable!("heapr: checked above"),
         }
     }
@@ -732,26 +877,67 @@ impl<A: HeapBackend, P: Policy> Heap<A, P> {
         Some(base.wrapping_add(usize::try_from(allocation.offset).ok()?))
     }
 
-    /// What the heap holds now.
+    /// What the heap holds now: [`type_stats`](Self::type_stats) summed over
+    /// [`types`](Self::types).
     #[must_use]
     pub fn stats(&self) -> HeapStats {
-        let mut stats = HeapStats::default();
-        for block in self
-            .types
-            .values()
-            .flat_map(|t| t.slots.iter())
-            .filter_map(|s| s.block.as_ref())
-        {
-            stats.blocks += 1;
+        self.types()
+            .map(|t| self.type_stats(t))
+            .fold(HeapStats::default(), |mut sum, t| {
+                sum.blocks += t.shared_blocks + t.personal_blocks + t.dedicated_blocks;
+                sum.empty_blocks += t.empty_blocks;
+                sum.block_bytes += t.shared_bytes + t.personal_bytes + t.dedicated_bytes;
+                sum.used_bytes += t.shared_used + t.personal_bytes + t.dedicated_bytes;
+                sum
+            })
+    }
+
+    /// The memory types the heap has slots for: every type a block was ever made in, in
+    /// increasing order, even if all its blocks are gone since.
+    pub fn types(&self) -> impl Iterator<Item = u32> {
+        self.types.keys().copied()
+    }
+
+    /// What `memory_type` holds now; all zero for a type the heap has no slots for.
+    ///
+    /// ```
+    /// # use heapr::*;
+    /// # struct B; impl HeapBackend for B { type Block = (); type Err = (); type DedicatedTo = ();
+    /// # fn create_block(&mut self, _: u32, _: u64, _: BlockKind<'_, ()>)
+    /// #     -> Result<(), ()> { Ok(()) }
+    /// # fn destroy_block(&mut self, _: ()) {}
+    /// # fn mapped_ptr(&self, _: &()) -> Option<*mut u8> { None } }
+    /// # struct P; impl Policy for P { fn block_size(&self, _: u32, _: usize, _: u64) -> u64 { 1024 }
+    /// # fn retain_empty(&self, _: u32, _: u64, _: usize, _: u64) -> bool { false } }
+    /// let mut heap = Heap::new(B, P);
+    /// let big = heap.alloc(&Request::<B>::shared(2, 4096, 1), |_| Ok::<(), ()>(())).unwrap();
+    /// assert_eq!(big.kind(), AllocationKind::Personal);
+    /// let stats = heap.type_stats(2);
+    /// assert_eq!(stats.personal_blocks, 1);
+    /// assert_eq!((stats.personal_bytes, stats.shared_blocks), (4096, 0));
+    /// assert_eq!(heap.types().collect::<Vec<_>>(), [2]);
+    /// ```
+    #[must_use]
+    pub fn type_stats(&self, memory_type: u32) -> TypeStats {
+        let mut stats = TypeStats::default();
+        let Some(slots) = self.types.get(&memory_type) else {
+            return stats;
+        };
+        for block in slots.slots.iter().filter_map(|s| s.block.as_ref()) {
             match block {
                 Block::Shared(b) => {
+                    stats.shared_blocks += 1;
                     stats.empty_blocks += usize::from(b.range.live() == 0);
-                    stats.block_bytes += b.range.capacity();
-                    stats.used_bytes += b.range.used();
+                    stats.shared_bytes += b.range.capacity();
+                    stats.shared_used += b.range.used();
+                }
+                Block::Personal(b) => {
+                    stats.personal_blocks += 1;
+                    stats.personal_bytes += b.size;
                 }
                 Block::Own(b) => {
-                    stats.block_bytes += b.size;
-                    stats.used_bytes += b.size;
+                    stats.dedicated_blocks += 1;
+                    stats.dedicated_bytes += b.size;
                 }
             }
         }
@@ -767,7 +953,7 @@ impl<A: HeapBackend, P: Policy> Heap<A, P> {
         for slot in types.into_values().flat_map(|t| t.slots) {
             match slot.block {
                 Some(Block::Shared(b)) => backend.destroy_block(b.backing),
-                Some(Block::Own(b)) => backend.destroy_block(b.backing),
+                Some(Block::Own(b) | Block::Personal(b)) => backend.destroy_block(b.backing),
                 None => {}
             }
         }
@@ -784,7 +970,7 @@ impl<A: HeapBackend, P: Policy> Heap<A, P> {
         for slot in types.into_values().flat_map(|t| t.slots) {
             match slot.block {
                 Some(Block::Shared(b)) => core::mem::forget(b.backing),
-                Some(Block::Own(b)) => core::mem::forget(b.backing),
+                Some(Block::Own(b) | Block::Personal(b)) => core::mem::forget(b.backing),
                 None => {}
             }
         }
@@ -804,8 +990,10 @@ impl<A: HeapBackend, P: Policy> Heap<A, P> {
             .filter(|s| s.generation == allocation.block.generation);
         let matches = slot.is_some_and(|s| {
             matches!(
-                (&s.block, allocation.region.is_some()),
-                (Some(Block::Shared(_)), true) | (Some(Block::Own(_)), false)
+                (&s.block, allocation.kind),
+                (Some(Block::Shared(_)), AllocationKind::Shared)
+                    | (Some(Block::Own(_)), AllocationKind::Dedicated)
+                    | (Some(Block::Personal(_)), AllocationKind::Personal)
             )
         });
         assert!(matches, "heapr: an allocation whose block is gone");

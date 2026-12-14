@@ -5,7 +5,10 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use heapr::{Allocation, BadRequest, BlockId, Commit, Heap, HeapBackend, HeapErr, Policy, Request};
+use heapr::{
+    Allocation, AllocationKind, BadRequest, BlockId, BlockKind, Commit, Heap, HeapBackend, HeapErr,
+    HeapStats, Policy, Request, TypeStats,
+};
 use rngr::XorShift64;
 
 const MIB: u64 = 1 << 20;
@@ -23,11 +26,19 @@ impl Drop for MockBlock {
     }
 }
 
+/// The `BlockKind` a block was made with, kept by value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Made {
+    Shared,
+    Personal,
+    Dedicated(u32),
+}
+
 #[derive(Default)]
 struct Mock {
     next: u64,
-    /// (memory type, size, dedicated value) of each block made, in order.
-    created: Vec<(u32, u64, Option<u32>)>,
+    /// (memory type, size, kind) of each block made, in order.
+    created: Vec<(u32, u64, Made)>,
     destroyed: Vec<u64>,
     fail: bool,
     drops: Rc<Cell<u32>>,
@@ -42,12 +53,17 @@ impl HeapBackend for Mock {
         &mut self,
         memory_type: u32,
         size: u64,
-        dedicated: Option<&u32>,
+        kind: BlockKind<'_, u32>,
     ) -> Result<MockBlock, &'static str> {
         if self.fail {
             return Err("device lost");
         }
-        self.created.push((memory_type, size, dedicated.copied()));
+        let made = match kind {
+            BlockKind::Shared => Made::Shared,
+            BlockKind::Personal => Made::Personal,
+            BlockKind::Dedicated(d) => Made::Dedicated(*d),
+        };
+        self.created.push((memory_type, size, made));
         self.next += 1;
         Ok(MockBlock {
             handle: self.next,
@@ -184,8 +200,18 @@ fn run_case(seed: u64) {
                     gap.0.next_multiple_of(req.align) + req.size <= gap.1
                 })
             });
+            // gpu-allocator's personal test comes before the search of the open blocks: a request
+            // bigger than the block size the schedule would open is a block of its own.
+            let open_shared = model
+                .iter()
+                .flatten()
+                .filter(|(_, shared, _)| *shared)
+                .count();
+            let scheduled = 4096 << open_shared.min(3);
             let (expected, expected_slot) = if req.dedicated.is_some() {
                 ("Own", first_empty)
+            } else if size > scheduled {
+                ("Personal", first_empty)
             } else if let Some((i, _)) = fitting {
                 ("InOpenBlock", i)
             } else {
@@ -193,6 +219,7 @@ fn run_case(seed: u64) {
             };
             let got = match planned {
                 Commit::Own(_) => "Own",
+                Commit::Personal(_) => "Personal",
                 Commit::InOpenBlock => "InOpenBlock",
                 Commit::NewBlock { .. } => "NewBlock",
             };
@@ -214,10 +241,18 @@ fn run_case(seed: u64) {
             match planned {
                 Commit::Own(n) => {
                     assert!(alloc.is_dedicated(), "{ctx}: plan Own, alloc shared");
+                    assert_eq!(alloc.kind(), AllocationKind::Dedicated, "{ctx}: kind");
+                    let wanted = Made::Dedicated(req.dedicated.expect("a dedicated request"));
+                    assert_eq!(created, &[(memory_type, n, wanted)], "{ctx}: Own block");
+                }
+                Commit::Personal(n) => {
+                    assert_eq!(n, size, "{ctx}: a personal block is the request's size");
+                    assert!(!alloc.is_dedicated(), "{ctx}: personal is not dedicated");
+                    assert_eq!(alloc.kind(), AllocationKind::Personal, "{ctx}: kind");
                     assert_eq!(
                         created,
-                        &[(memory_type, n, req.dedicated)],
-                        "{ctx}: Own block"
+                        &[(memory_type, n, Made::Personal)],
+                        "{ctx}: Personal block"
                     );
                 }
                 Commit::InOpenBlock => {
@@ -225,9 +260,10 @@ fn run_case(seed: u64) {
                         created.is_empty(),
                         "{ctx}: plan InOpenBlock, but a block was made"
                     );
-                    assert!(
-                        !alloc.is_dedicated(),
-                        "{ctx}: plan InOpenBlock, alloc dedicated"
+                    assert_eq!(
+                        alloc.kind(),
+                        AllocationKind::Shared,
+                        "{ctx}: plan InOpenBlock, alloc not shared"
                     );
                 }
                 Commit::NewBlock {
@@ -237,7 +273,7 @@ fn run_case(seed: u64) {
                     assert_eq!(request, size, "{ctx}: request");
                     assert_eq!(
                         created,
-                        &[(memory_type, block_size, None)],
+                        &[(memory_type, block_size, Made::Shared)],
                         "{ctx}: new block"
                     );
                     assert!(
@@ -253,7 +289,11 @@ fn run_case(seed: u64) {
             );
             if !matches!(planned, Commit::InOpenBlock) {
                 let block = heap.block(&alloc);
-                let entry = Some((block.handle, !alloc.is_dedicated(), block.size));
+                let entry = Some((
+                    block.handle,
+                    alloc.kind() == AllocationKind::Shared,
+                    block.size,
+                ));
                 let model = slots.get_mut(&memory_type).unwrap();
                 if expected_slot == model.len() {
                     model.push(entry);
@@ -298,6 +338,23 @@ fn run_case(seed: u64) {
         }
         let used: u64 = live.iter().map(Allocation::size).sum();
         assert_eq!(heap.stats().used_bytes, used, "{ctx}: stats used bytes");
+        // A personal block is not a shared one: the policy's `open_blocks` ignores it, and each
+        // live personal allocation is one block.
+        for memory_type in 0..2 {
+            let shared = slots
+                .get(&memory_type)
+                .map_or(0, |t| t.iter().flatten().filter(|(_, s, _)| *s).count());
+            assert_eq!(heap.open_blocks(memory_type), shared, "{ctx}: open_blocks");
+            let personal = live
+                .iter()
+                .filter(|a| a.memory_type() == memory_type && a.kind() == AllocationKind::Personal)
+                .count();
+            assert_eq!(
+                heap.type_stats(memory_type).personal_blocks,
+                personal,
+                "{ctx}: personal blocks"
+            );
+        }
     }
 
     // Free everything: every block is empty, and trimming destroys each exactly once.
@@ -485,16 +542,18 @@ fn leak_walks_away_and_destroy_all_destroys_every_block() {
         let mut heap = Heap::new(Mock::default(), Schedule::new(4096, Retain::Never));
         let a = heap.alloc(&Request::shared(0, 100, 1), ok).unwrap();
         let b = heap.alloc(&Request::dedicated(1, 64, 5), ok).unwrap();
-        (heap, a, b)
+        let c = heap.alloc(&Request::shared(2, 9000, 1), ok).unwrap();
+        assert_eq!(c.kind(), AllocationKind::Personal);
+        (heap, a, b, c)
     };
 
-    let (heap, _a, _b) = build();
+    let (heap, _a, _b, _c) = build();
     let drops = heap.backend().drops.clone();
     let mock = heap.destroy_all();
-    assert_eq!(mock.destroyed.len(), 2, "destroy_all missed a block");
-    assert_eq!(drops.get(), 2);
+    assert_eq!(mock.destroyed.len(), 3, "destroy_all missed a block");
+    assert_eq!(drops.get(), 3);
 
-    let (heap, _a, _b) = build();
+    let (heap, _a, _b, _c) = build();
     let drops = heap.backend().drops.clone();
     let mock = heap.leak();
     assert!(
@@ -505,12 +564,12 @@ fn leak_walks_away_and_destroy_all_destroys_every_block() {
 
     // Dropping a heap destroys nothing either (there is no destroying `Drop`), but it does drop
     // the host-side block values.
-    let (heap, _a, _b) = build();
+    let (heap, _a, _b, _c) = build();
     let drops = heap.backend().drops.clone();
     drop(heap);
     assert_eq!(
         drops.get(),
-        2,
+        3,
         "dropping the heap leaks the host-side block values"
     );
 }
@@ -559,7 +618,10 @@ fn a_policy_can_size_a_block_to_the_request_near_the_budget() {
     let big = heap
         .alloc(&Request::shared(0, 120 * MIB, 256), admit)
         .unwrap();
-    assert_eq!(heap.backend().created.last(), Some(&(0, WHOLE_BLOCK, None)));
+    assert_eq!(
+        heap.backend().created.last(),
+        Some(&(0, WHOLE_BLOCK, Made::Shared))
+    );
     remaining.set(40 * MIB);
 
     // Near the budget, a 29 MiB buffer does not fit the 8 MiB left in the block. A whole block
@@ -573,7 +635,10 @@ fn a_policy_can_size_a_block_to_the_request_near_the_budget() {
         })
     );
     let small = heap.alloc(&req, admit).unwrap();
-    assert_eq!(heap.backend().created.last(), Some(&(0, 29 * MIB, None)));
+    assert_eq!(
+        heap.backend().created.last(),
+        Some(&(0, 29 * MIB, Made::Shared))
+    );
     assert_eq!((small.offset(), remaining.get()), (0, 11 * MIB));
 
     // The same request with the default whole-block answer is what the budget would refuse.
@@ -591,12 +656,15 @@ fn a_policy_can_size_a_block_to_the_request_near_the_budget() {
         assert_eq!(*c, Commit::Own(20 * MIB));
         Ok::<(), ()>(())
     });
-    assert_eq!(heap.backend().created.last(), Some(&(0, 20 * MIB, Some(3))));
+    assert_eq!(
+        heap.backend().created.last(),
+        Some(&(0, 20 * MIB, Made::Dedicated(3)))
+    );
     heap.free(own.unwrap());
 }
 
 #[test]
-fn a_block_is_at_least_as_big_as_the_request_whatever_the_policy_says() {
+fn a_request_bigger_than_the_policy_block_size_is_a_personal_block_of_its_size() {
     struct Tiny;
     impl Policy for Tiny {
         fn block_size(&self, _: u32, _: usize, _: u64) -> u64 {
@@ -607,9 +675,9 @@ fn a_block_is_at_least_as_big_as_the_request_whatever_the_policy_says() {
         }
     }
     let mut heap = Heap::new(Mock::default(), Tiny);
-    // Alignment needs no room: a new block starts aligned.
+    // Alignment needs no room: a personal block starts aligned.
     let a = heap.alloc(&Request::shared(0, 100, 4096), ok).unwrap();
-    assert_eq!(heap.backend().created, [(0, 100, None)]);
+    assert_eq!(heap.backend().created, [(0, 100, Made::Personal)]);
     assert_eq!((a.offset(), heap.block(&a).size), (0, 100));
     heap.free(a);
 }
@@ -618,7 +686,7 @@ fn a_block_is_at_least_as_big_as_the_request_whatever_the_policy_says() {
 fn the_dedicated_value_reaches_the_backend_and_the_block_is_the_allocation() {
     let mut heap = Heap::new(Mock::default(), Schedule::new(4096, Retain::Always));
     let a = heap.alloc(&Request::dedicated(2, 1000, 42), ok).unwrap();
-    assert_eq!(heap.backend().created, [(2, 1000, Some(42))]);
+    assert_eq!(heap.backend().created, [(2, 1000, Made::Dedicated(42))]);
     assert_eq!((a.is_dedicated(), a.offset(), a.size()), (true, 0, 1000));
     heap.free(a);
     // A dedicated block is never kept, whatever the policy says about emptied shared blocks.
@@ -652,7 +720,7 @@ fn blocks_take_slots_the_way_gpu_allocator_does() {
     assert_eq!([slot(&a), slot(&b), slot(&d), slot(&c)], [0, 1, 2, 3]);
 
     // Search is newest slot first: a small request lands in the last shared block with room
-    // (slot 3, 8192 bytes less 7000), not the older one (slot 0).
+    // (slot 3, 16384 bytes less 7000), not the older one (slot 0).
     let small = heap.alloc(&Request::shared(0, 100, 1), ok).unwrap();
     assert_eq!(slot(&small), 3, "the search did not start at the last slot");
 
@@ -668,7 +736,7 @@ fn blocks_take_slots_the_way_gpu_allocator_does() {
     );
     let d2_id = d2.block_id();
     heap.free(d2);
-    let big = heap.alloc(&Request::shared(0, 20_000, 1), ok).unwrap();
+    let big = heap.alloc(&Request::shared(0, 12_000, 1), ok).unwrap();
     assert_eq!(
         slot(&big),
         2,
@@ -721,4 +789,275 @@ fn an_allocation_of_another_heap_is_refused() {
 
     h2.free(a2);
     h2.free(o2);
+}
+
+/// Blocks of `size`, nothing kept: a request over `size` is personal.
+struct Fixed(u64);
+
+impl Policy for Fixed {
+    fn block_size(&self, _: u32, _: usize, _: u64) -> u64 {
+        self.0
+    }
+
+    fn retain_empty(&self, _: u32, _: u64, _: usize, _: u64) -> bool {
+        false
+    }
+}
+
+#[test]
+fn a_request_is_personal_only_when_strictly_bigger_than_the_block_size() {
+    let mut heap = Heap::new(Mock::default(), Fixed(4096));
+    let req = |size| Request::shared(0, size, 1);
+    assert_eq!(
+        heap.plan(&req(4096)),
+        Ok(Commit::NewBlock {
+            block_size: 4096,
+            request: 4096
+        })
+    );
+    assert_eq!(heap.plan(&req(4097)), Ok(Commit::Personal(4097)));
+    assert_eq!(Commit::Personal(4097).new_bytes(), 4097);
+
+    let at = heap.alloc(&req(4096), ok).unwrap();
+    assert_eq!(at.kind(), AllocationKind::Shared);
+    let over = heap.alloc(&req(4097), ok).unwrap();
+    assert_eq!(over.kind(), AllocationKind::Personal);
+    assert_eq!(
+        heap.backend().created,
+        [(0, 4096, Made::Shared), (0, 4097, Made::Personal)]
+    );
+    heap.free(at);
+    heap.free(over);
+}
+
+#[test]
+fn a_personal_block_is_not_counted_searched_kept_and_is_destroyed_on_free() {
+    // `retain_empty` says keep everything, so only the personal rule can destroy the block.
+    let mut heap = Heap::new(Mock::default(), Schedule::new(4096, Retain::Always));
+
+    // Slot 0 is a shared block with room to spare, which a small request would use.
+    let shared = heap.alloc(&Request::shared(0, 100, 1), ok).unwrap();
+    assert_eq!(heap.open_blocks(0), 1);
+    // The next block size is 8192 with one block open, and 9000 is over it.
+    let planned = heap.plan(&Request::shared(0, 9000, 1));
+    assert_eq!(planned, Ok(Commit::Personal(9000)));
+    let personal = heap.alloc(&Request::shared(0, 9000, 1), ok).unwrap();
+    assert_eq!(personal.kind(), AllocationKind::Personal);
+    assert!(!personal.is_dedicated(), "personal is not dedicated");
+    assert_eq!((personal.offset(), personal.size()), (0, 9000));
+    assert_eq!(personal.block_id().slot(), 1);
+    // The block schedule did not move: still one shared block open.
+    assert_eq!(heap.open_blocks(0), 1);
+
+    // A small request lands in the shared block.
+    let small = heap.alloc(&Request::shared(0, 100, 1), ok).unwrap();
+    assert_eq!(small.block_id(), shared.block_id());
+
+    // Freeing destroys it though the policy would keep an emptied block; the policy is not asked.
+    let handle = heap.block(&personal).handle;
+    let asked = heap.policy().asked.borrow().len();
+    heap.free(personal);
+    assert_eq!(heap.backend().destroyed, [handle]);
+    assert_eq!(heap.policy().asked.borrow().len(), asked);
+    assert_eq!(heap.type_stats(0).personal_blocks, 0);
+    // `trim` neither counts nor keeps it, and the shared block stays in use.
+    assert_eq!(heap.trim(), 0);
+
+    // Slot 0 holds the kept empty block, so the personal block goes to the one empty slot, 1.
+    heap.free(shared);
+    heap.free(small);
+    assert_eq!(heap.type_stats(0).empty_blocks, 1);
+    let again = heap.alloc(&Request::shared(0, 9000, 1), ok).unwrap();
+    assert_eq!(
+        again.block_id().slot(),
+        1,
+        "slot 1 is not empty: slot 0 holds the kept block"
+    );
+    heap.free(again);
+}
+
+#[test]
+fn a_personal_block_takes_the_first_empty_slot_not_the_last() {
+    let mut heap = Heap::new(Mock::default(), Fixed(4096));
+    // Slots 0..=2 are three shared blocks; freeing 0 and 2 leaves two empty slots.
+    let fill = |heap: &mut Heap<Mock, Fixed>| {
+        let a = heap.alloc(&Request::shared(0, 4096, 1), ok).unwrap();
+        let b = heap.alloc(&Request::shared(0, 4096, 1), ok).unwrap();
+        let c = heap.alloc(&Request::shared(0, 4096, 1), ok).unwrap();
+        [a, b, c]
+    };
+    let [a, b, c] = fill(&mut heap);
+    let b_slot = b.block_id().slot();
+    assert_eq!(
+        [a.block_id().slot(), b_slot, c.block_id().slot()],
+        [0, 1, 2]
+    );
+    heap.free(a);
+    heap.free(c);
+    let personal = heap.alloc(&Request::shared(0, 1 << 20, 1), ok).unwrap();
+    assert_eq!(personal.kind(), AllocationKind::Personal);
+    assert_eq!(personal.block_id().slot(), 0);
+    // A new shared block takes the last empty slot instead.
+    let shared = heap
+        .alloc(&Request::shared(0, 4096, 1), ok)
+        .unwrap_or_else(|_| unreachable!());
+    assert_eq!(shared.kind(), AllocationKind::Shared);
+    assert_eq!(shared.block_id().slot(), 2);
+    for x in [b, personal, shared] {
+        heap.free(x);
+    }
+}
+
+#[test]
+fn an_allocation_reports_how_it_was_placed() {
+    let mut heap = Heap::new(Mock::default(), Fixed(4096));
+    let shared = heap.alloc(&Request::shared(0, 10, 1), ok).unwrap();
+    let personal = heap.alloc(&Request::shared(0, 5000, 1), ok).unwrap();
+    let dedicated = heap.alloc(&Request::dedicated(0, 10, 1), ok).unwrap();
+    // A dedicated request is dedicated whatever its size against the block size.
+    let big_dedicated = heap.alloc(&Request::dedicated(0, 5000, 1), ok).unwrap();
+    let kinds = [&shared, &personal, &dedicated, &big_dedicated].map(|a| a.kind());
+    assert_eq!(
+        kinds,
+        [
+            AllocationKind::Shared,
+            AllocationKind::Personal,
+            AllocationKind::Dedicated,
+            AllocationKind::Dedicated
+        ]
+    );
+    // `is_dedicated` is gpu-allocator's: only what the caller asked for.
+    let flags = [&shared, &personal, &dedicated, &big_dedicated].map(|a| a.is_dedicated());
+    assert_eq!(flags, [false, false, true, true]);
+    for x in [shared, personal, dedicated, big_dedicated] {
+        heap.free(x);
+    }
+}
+
+#[test]
+fn the_backend_is_told_the_kind_of_each_block() {
+    let mut heap = Heap::new(Mock::default(), Fixed(4096));
+    let a = heap.alloc(&Request::shared(1, 10, 1), ok).unwrap();
+    let b = heap.alloc(&Request::shared(1, 5000, 1), ok).unwrap();
+    let c = heap.alloc(&Request::dedicated(1, 5000, 9), ok).unwrap();
+    assert_eq!(
+        heap.backend().created,
+        [
+            (1, 4096, Made::Shared),
+            (1, 5000, Made::Personal),
+            (1, 5000, Made::Dedicated(9)),
+        ]
+    );
+    for x in [a, b, c] {
+        heap.free(x);
+    }
+}
+
+#[test]
+fn type_stats_tell_the_three_kinds_apart_and_the_heap_stats_total_them() {
+    let mut heap = Heap::new(Mock::default(), Fixed(4096));
+    assert_eq!(heap.types().count(), 0);
+    assert_eq!(heap.type_stats(3), TypeStats::default());
+
+    let s1 = heap.alloc(&Request::shared(0, 100, 1), ok).unwrap();
+    let s2 = heap.alloc(&Request::shared(0, 50, 64), ok).unwrap();
+    let p0 = heap.alloc(&Request::shared(0, 5000, 1), ok).unwrap();
+    let d0 = heap.alloc(&Request::dedicated(0, 700, 1), ok).unwrap();
+    let p2 = heap.alloc(&Request::shared(2, 6000, 1), ok).unwrap();
+    let p2b = heap.alloc(&Request::shared(2, 7000, 1), ok).unwrap();
+    let d2 = heap.alloc(&Request::dedicated(2, 80, 1), ok).unwrap();
+    // A type that once had a block stays in `types()`, with nothing in it.
+    let s1b = heap.alloc(&Request::shared(4, 10, 1), ok).unwrap();
+    heap.free(s1b);
+
+    assert_eq!(heap.types().collect::<Vec<_>>(), [0, 2, 4]);
+    assert_eq!(
+        heap.type_stats(0),
+        TypeStats {
+            shared_blocks: 1,
+            empty_blocks: 0,
+            shared_bytes: 4096,
+            shared_used: 100 + 50,
+            personal_blocks: 1,
+            personal_bytes: 5000,
+            dedicated_blocks: 1,
+            dedicated_bytes: 700,
+        }
+    );
+    assert_eq!(
+        heap.type_stats(2),
+        TypeStats {
+            personal_blocks: 2,
+            personal_bytes: 13_000,
+            dedicated_blocks: 1,
+            dedicated_bytes: 80,
+            ..TypeStats::default()
+        }
+    );
+    // Type 4 had a block once: it is still a type of the heap, with nothing in it.
+    assert_eq!(heap.type_stats(4), TypeStats::default());
+
+    assert_eq!(
+        heap.stats(),
+        HeapStats {
+            blocks: 1 + 1 + 1 + 2 + 1,
+            empty_blocks: 0,
+            block_bytes: 4096 + 5000 + 700 + 13_000 + 80,
+            used_bytes: 150 + 5000 + 700 + 13_000 + 80,
+        }
+    );
+    for x in [s1, s2, p0, d0, p2, p2b, d2] {
+        heap.free(x);
+    }
+    assert_eq!(heap.stats(), HeapStats::default());
+}
+
+#[test]
+fn an_allocation_is_send_sync_and_owns_its_data() {
+    fn assert_send_sync_static<T: Send + Sync + 'static>() {}
+    assert_send_sync_static::<Allocation>();
+}
+
+#[test]
+fn trim_leaves_a_live_personal_block_alone() {
+    let mut heap = Heap::new(Mock::default(), Schedule::new(4096, Retain::Always));
+    let shared = heap.alloc(&Request::shared(0, 100, 1), ok).unwrap();
+    let personal = heap.alloc(&Request::shared(0, 9000, 1), ok).unwrap();
+    assert_eq!(personal.kind(), AllocationKind::Personal);
+    heap.free(shared);
+    // The kept empty shared block goes; the personal block is in use and is not counted.
+    assert_eq!(heap.trim(), 4096);
+    assert_eq!(heap.backend().destroyed.len(), 1);
+    assert_eq!(heap.type_stats(0).personal_blocks, 1);
+    assert_eq!(heap.block(&personal).size, 9000);
+    heap.free(personal);
+    assert_eq!(heap.backend().destroyed.len(), 2);
+}
+
+#[test]
+fn the_personal_test_runs_before_the_open_blocks_are_searched() {
+    let mut heap = Heap::new(Mock::default(), Schedule::new(4096, Retain::Never));
+    // Open blocks of 4096, 8192 and 16384 bytes; the last has room for 10000 bytes.
+    let a = heap.alloc(&Request::shared(0, 4096, 1), ok).unwrap();
+    let b = heap.alloc(&Request::shared(0, 8192, 1), ok).unwrap();
+    let c = heap.alloc(&Request::shared(0, 100, 1), ok).unwrap();
+    assert_eq!(heap.open_blocks(0), 3);
+    assert_eq!(
+        heap.backend().created,
+        [
+            (0, 4096, Made::Shared),
+            (0, 8192, Made::Shared),
+            (0, 16384, Made::Shared)
+        ]
+    );
+    // Freeing the first two drops the count to one, so the schedule gives 8192.
+    heap.free(a);
+    heap.free(b);
+    assert_eq!(heap.open_blocks(0), 1);
+    assert_eq!(
+        heap.plan(&Request::shared(0, 10_000, 1)),
+        Ok(Commit::Personal(10_000)),
+        "the open block has room, but the request is over the block size"
+    );
+    heap.free(c);
 }

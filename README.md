@@ -24,8 +24,10 @@ which emptied ones to keep.
   `destroy_all` and `leak` end allocations and blocks.
 - `HeapBackend` and `Policy`: the two traits a GPU adapter implements. A policy
   may answer a block size equal to the request, so a small buffer near the end
-  of a memory budget does not open a whole block; a request may also ask for a
-  dedicated block of its own.
+  of a memory budget does not open a whole block; a shared request bigger than
+  the policy's block size gets a personal block of its own size, as in
+  gpu-allocator, and a request may also ask for a dedicated block. The backend
+  is told which of the three (`BlockKind`) each block is for.
 
 ```rust
 use heapr::TlsfRange;

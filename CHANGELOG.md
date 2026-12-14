@@ -8,6 +8,39 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Breaking
+
+- `HeapBackend::create_block` takes `kind: BlockKind<'_, Self::DedicatedTo>` in
+  place of `dedicated: Option<&Self::DedicatedTo>`. `BlockKind` is `Shared`,
+  `Personal` or `Dedicated(&D)`, so a backend can tell a personal block from a
+  shared one; a caller-requested dedicated block is `Dedicated` with the value
+  that `Option` carried as `Some`.
+- `Commit` has a new variant, `Personal(u64)`, and is not `non_exhaustive`: a
+  `match` over it needs an arm.
+- `Heap::plan` and `Heap::alloc` ask `Policy::block_size` for every shared
+  request, before they search the open blocks, and a request bigger than the
+  answer gets a personal block. The heap no longer raises the answer to the
+  request size, since an answer below the request now means "personal". A policy
+  that answered less than a request to get a block of the request's size gets
+  one, now counted as personal and not in `open_blocks`.
+
+### Added
+
+- Personal blocks, as gpu-allocator makes them: a shared request whose size is
+  strictly greater than `Policy::block_size(memory_type, open_blocks, size)`
+  gets a block of its own size (`Commit::Personal`, `new_bytes` is the size). It
+  takes the first empty slot, is not counted in `open_blocks`, is never searched
+  or kept by `retain_empty`, and is destroyed when its allocation is freed.
+- `Allocation::kind()` returns an `AllocationKind` (`Shared`, `Personal` or
+  `Dedicated`). `Allocation::is_dedicated()` stays true only for blocks the
+  caller asked for with `Request::dedicated`, not for personal ones, as in
+  gpu-allocator.
+- `Heap::type_stats(memory_type)` returns a `TypeStats` (`shared_blocks`,
+  `empty_blocks`, `shared_bytes`, `shared_used`, `personal_blocks`,
+  `personal_bytes`, `dedicated_blocks`, `dedicated_bytes`), and `Heap::types()`
+  lists the memory types the heap has slots for. `Heap::stats` is these summed
+  over `types()`.
+
 ## [0.1.0] - 2026-12-13
 
 First release: a GPU memory sub-allocator core that knows nothing of any GPU

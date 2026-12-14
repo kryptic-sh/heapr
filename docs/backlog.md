@@ -34,20 +34,18 @@ Open work only. Delete an entry when it ships.
   `(memory_type, block_size, open_blocks, empty_bytes)`, so gpu-allocator's
   keep-the-last-block rule is `open_blocks == 1`; `Commit::NewBlock` is
   `{ block_size, request }`; a `Region` is a handle with the offset and size
-  public. Update the plan when S2 starts.
-- `retain_empty`'s `open_blocks == 1` matches gpu-allocator's keep-the-last rule
-  only if S2 routes gpu-allocator's personal blocks (a request larger than the
-  next block size, which gpu-allocator tests before it searches open blocks)
-  through dedicated requests, which the heap does not count in `open_blocks`.
-  `DedicatedTo` then needs a no-chain value, such as `Option<VkBuffer>`, since
-  gpu-allocator's personal blocks chain no dedicated info.
+  public; `HeapBackend::create_block` takes `kind: BlockKind<'_, DedicatedTo>`
+  (plan 36 still says `dedicated: Option<&Self::DedicatedTo>`); `Commit` has a
+  `Personal(u64)` variant; `Allocation::kind()` returns an `AllocationKind`; and
+  `Heap::type_stats` and `Heap::types` give a `TypeStats` per memory type.
+  Update the plan when S2 starts.
 - S1 settled the good-fit question: `alloc` fails only when no free range holds
   the size at its aligned offset, at a cost not measured (see above). Plan 36's
   S1 property text still describes the class-rounded failure rule and needs
   restating.
 - The slot model is copied from gpu-allocator 0.28.0 (`src/vulkan/mod.rs`,
-  `MemoryType::allocate` and `free`). Not copied: the personal-block test and
-  the block schedule, which are policy and wait for S2.
+  `MemoryType::allocate` and `free`). The personal-block test is copied
+  (`Commit::Personal`); the block schedule is policy and waits for S2.
 - `Heap` is a plain value: the caller holds the lock that makes `admit` run
   under it.
 

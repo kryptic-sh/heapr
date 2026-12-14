@@ -3,17 +3,23 @@
 //! The crate knows nothing of any GPU API. A [`HeapBackend`] creates and destroys the blocks
 //! (a `VkDeviceMemory`, say); a [`Policy`] sizes them and decides which emptied ones to keep; the
 //! [`Heap`] carves the blocks into ranges. Large, long-lived buffers ask for a block of their own
-//! (a [dedicated](Request::dedicated) request), and the heap does not pack them.
+//! (a [dedicated](Request::dedicated) request), and so does a shared request bigger than the
+//! policy's block size (a [personal](Commit::Personal) block); the heap does not pack either.
 //!
 //! ```
-//! use heapr::{Commit, Heap, HeapBackend, Policy, Request};
+//! use heapr::{BlockKind, Commit, Heap, HeapBackend, Policy, Request};
 //!
 //! struct Blocks;
 //! impl HeapBackend for Blocks {
 //!     type Block = u64; // the size, standing in for a device memory handle
 //!     type Err = std::convert::Infallible;
 //!     type DedicatedTo = ();
-//!     fn create_block(&mut self, _: u32, size: u64, _: Option<&()>) -> Result<u64, Self::Err> {
+//!     fn create_block(
+//!         &mut self,
+//!         _: u32,
+//!         size: u64,
+//!         _: BlockKind<'_, ()>,
+//!     ) -> Result<u64, Self::Err> {
 //!         Ok(size)
 //!     }
 //!     fn destroy_block(&mut self, _: u64) {}
@@ -59,6 +65,7 @@ mod heap;
 mod tlsf;
 
 pub use heap::{
-    Allocation, BadRequest, BlockId, Commit, Heap, HeapBackend, HeapErr, HeapStats, Policy, Request,
+    Allocation, AllocationKind, BadRequest, BlockId, BlockKind, Commit, Heap, HeapBackend, HeapErr,
+    HeapStats, Policy, Request, TypeStats,
 };
 pub use tlsf::{RangeStats, Region, TlsfRange};
