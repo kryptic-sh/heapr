@@ -9,6 +9,12 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-15
+
+The `v0.2.2` tag ships `heapr-vulkan` 0.2.0 unchanged; its
+[changelog](https://github.com/kryptic-sh/heapr/blob/v0.2.2/heapr-vulkan/CHANGELOG.md)
+has no entry for this tag.
+
 ### Added
 
 - `Heap::empty_bytes(memory_type)` gives the bytes held in a type's empty shared
@@ -124,7 +130,8 @@ the `Heap` carves them into ranges. The crate is `#![no_std]` (it needs
   destroying or dropping them, for a device that may still be using the memory.
   Dropping a heap destroys nothing.
 
-[Unreleased]: https://github.com/kryptic-sh/heapr/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/kryptic-sh/heapr/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/kryptic-sh/heapr/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/kryptic-sh/heapr/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/kryptic-sh/heapr/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/kryptic-sh/heapr/releases/tag/v0.1.0
