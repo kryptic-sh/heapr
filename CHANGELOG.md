@@ -9,6 +9,12 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- `Heap::empty_bytes(memory_type)` gives the bytes held in a type's empty shared
+  blocks, the ones `Policy::retain_empty` kept and `Heap::trim` would destroy,
+  without destroying them. Personal and dedicated blocks are never counted.
+
 ## [0.2.1] - 2026-12-15
 
 The `v0.2.1` tag also ships `heapr-vulkan` 0.2.0, which takes a memory type

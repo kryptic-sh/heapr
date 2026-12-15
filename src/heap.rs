@@ -536,6 +536,17 @@ impl<B> TypeSlots<B> {
         self.shared -= usize::from(matches!(block, Block::Shared(_)));
         block
     }
+
+    /// The capacities of the shared blocks with no live allocation, summed.
+    fn empty_bytes(&self) -> u64 {
+        self.slots
+            .iter()
+            .filter_map(|s| match &s.block {
+                Some(Block::Shared(b)) if b.range.live() == 0 => Some(b.range.capacity()),
+                _ => None,
+            })
+            .sum()
+    }
 }
 
 /// Blocks per memory type, carved into ranges by TLSF.
@@ -809,14 +820,7 @@ impl<A: HeapBackend, P: Policy> Heap<A, P> {
             return;
         }
         let block_size = shared.range.capacity();
-        let empty_bytes = slots
-            .slots
-            .iter()
-            .filter_map(|s| match &s.block {
-                Some(Block::Shared(b)) if b.range.live() == 0 => Some(b.range.capacity()),
-                _ => None,
-            })
-            .sum();
+        let empty_bytes = slots.empty_bytes();
         if !self
             .policy
             .retain_empty(memory_type, block_size, slots.shared, empty_bytes)
@@ -942,6 +946,37 @@ impl<A: HeapBackend, P: Policy> Heap<A, P> {
             }
         }
         stats
+    }
+
+    /// The bytes [`trim`](Self::trim) would free in `memory_type` now: the capacities of its
+    /// shared blocks with no live allocation, the ones the policy's
+    /// [`retain_empty`](Policy::retain_empty) kept. Personal and dedicated blocks are never
+    /// counted, and an unknown type is 0. It destroys nothing.
+    ///
+    /// ```
+    /// # use heapr::*;
+    /// # struct B; impl HeapBackend for B { type Block = (); type Err = (); type DedicatedTo = ();
+    /// # fn create_block(&mut self, _: u32, _: u64, _: BlockKind<'_, ()>)
+    /// #     -> Result<(), ()> { Ok(()) }
+    /// # fn destroy_block(&mut self, _: ()) {}
+    /// # fn mapped_ptr(&self, _: &()) -> Option<*mut u8> { None } }
+    /// # struct P; impl Policy for P { fn block_size(&self, _: u32, _: usize, _: u64) -> u64 { 1024 }
+    /// # fn retain_empty(&self, _: u32, _: u64, _: usize, _: u64) -> bool { true } }
+    /// let mut heap = Heap::new(B, P);
+    /// let a = heap.alloc(&Request::<B>::shared(2, 100, 1), |_| Ok::<(), ()>(())).unwrap();
+    /// assert_eq!(heap.empty_bytes(2), 0);
+    /// heap.free(a);
+    /// assert_eq!(heap.empty_bytes(2), 1024);
+    /// assert_eq!(heap.empty_bytes(7), 0);
+    /// assert_eq!(heap.trim(), 1024);
+    /// assert_eq!(heap.empty_bytes(2), 0);
+    /// ```
+    #[must_use]
+    pub fn empty_bytes(&self, memory_type: u32) -> u64 {
+        let Some(slots) = self.types.get(&memory_type) else {
+            return 0;
+        };
+        slots.empty_bytes()
     }
 
     /// The clean teardown: destroy every block, in use or not, and return the backend. Call it

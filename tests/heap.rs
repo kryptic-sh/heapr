@@ -338,6 +338,30 @@ fn run_case(seed: u64) {
         }
         let used: u64 = live.iter().map(Allocation::size).sum();
         assert_eq!(heap.stats().used_bytes, used, "{ctx}: stats used bytes");
+        // `empty_bytes` is what `trim` would free: the model's shared blocks no live allocation
+        // sits in. Reading it destroys nothing.
+        for memory_type in 0..2 {
+            let expected: u64 = slots.get(&memory_type).map_or(0, |t| {
+                t.iter()
+                    .enumerate()
+                    .filter_map(|(i, s)| match s {
+                        Some((_, true, size))
+                            if !live.iter().any(|a| {
+                                a.memory_type() == memory_type && a.block_id().slot() == i
+                            }) =>
+                        {
+                            Some(*size)
+                        }
+                        _ => None,
+                    })
+                    .sum()
+            });
+            assert_eq!(
+                heap.empty_bytes(memory_type),
+                expected,
+                "{ctx}: empty_bytes"
+            );
+        }
         // A personal block is not a shared one: the policy's `open_blocks` ignores it, and each
         // live personal allocation is one block.
         for memory_type in 0..2 {
@@ -371,6 +395,11 @@ fn run_case(seed: u64) {
         "seed {seed}: a block is still in use"
     );
     let kept = stats.block_bytes;
+    assert_eq!(
+        heap.empty_bytes(0) + heap.empty_bytes(1),
+        kept,
+        "seed {seed}: empty_bytes after freeing everything"
+    );
     assert_eq!(
         heap.trim(),
         kept,
@@ -534,6 +563,33 @@ fn an_emptied_block_is_kept_or_destroyed_by_the_policy_and_trim_destroys_the_kep
         heap.policy().asked.borrow()[..],
         [(0, 4096, 2, 4096), (0, 8192, 1, 8192)]
     );
+}
+
+#[test]
+fn empty_bytes_counts_a_kept_empty_shared_block_until_it_is_reused_or_trimmed() {
+    let mut heap = Heap::new(Mock::default(), Schedule::new(4096, Retain::Always));
+    assert_eq!(heap.empty_bytes(0), 0, "an unknown type");
+    let a = heap.alloc(&Request::shared(0, 100, 1), ok).unwrap();
+    assert_eq!(heap.empty_bytes(0), 0, "a block in use");
+    heap.free(a);
+    assert_eq!(heap.empty_bytes(0), 4096, "a kept empty block");
+    assert_eq!(heap.empty_bytes(1), 0, "another type");
+    let b = heap.alloc(&Request::shared(0, 100, 1), ok).unwrap();
+    assert_eq!(heap.empty_bytes(0), 0, "the block was reused");
+    // Personal and dedicated blocks are never empty shared ones.
+    let p = heap.alloc(&Request::shared(0, 9000, 1), ok).unwrap();
+    let d = heap.alloc(&Request::dedicated(0, 50, 7), ok).unwrap();
+    assert_eq!(heap.type_stats(0).personal_blocks, 1);
+    assert_eq!(heap.type_stats(0).dedicated_blocks, 1);
+    assert_eq!(heap.empty_bytes(0), 0, "a live personal or dedicated block");
+    heap.free(p);
+    heap.free(d);
+    assert_eq!(heap.empty_bytes(0), 0);
+    heap.free(b);
+    assert_eq!(heap.empty_bytes(0), 4096);
+    let expected = heap.empty_bytes(0);
+    assert_eq!(heap.trim(), expected);
+    assert_eq!(heap.empty_bytes(0), 0, "trim left a block");
 }
 
 #[test]
