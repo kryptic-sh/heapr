@@ -12,6 +12,24 @@ heapr-vulkan 0.1.0 ships in tag `v0.2.0`. heapr's own changes are in the
 
 ## [Unreleased]
 
+### Added
+
+- `MemoryTypeSel`, `Location(Location)` or `Explicit(u32)`, and `allocate` takes
+  it: `Explicit(ty)` allocates in exactly memory type `ty`, with no fallback and
+  no `CpuToGpu` retry. A `ty` the device does not have, or one
+  `reqs.memory_type_bits` excludes, is `VkErr::NoCompatibleMemoryType` with no
+  Vulkan call; the heap-size check and the mapping rule (mapped exactly when the
+  type is host-visible) are unchanged. `Location` converts into the selector, so
+  `allocate(.., Location::GpuOnly, ..)` compiles as before.
+
+### Breaking
+
+- `allocate`'s second parameter is `impl Into<MemoryTypeSel>` where it was a
+  `Location`. A call that passes a `Location` compiles as before, but an
+  argument whose type used to be inferred from that parameter now fails with
+  "type annotations needed": an unannotated closure parameter,
+  `Default::default()` or `x.into()`.
+
 ## [0.1.0] - 2026-12-14
 
 First release: the Vulkan adapter for heapr over ash 0.38.

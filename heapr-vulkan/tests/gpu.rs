@@ -7,7 +7,7 @@ use std::convert::Infallible;
 use ash::vk;
 use heapr::{AllocationKind, Commit, Heap, HeapErr, Request};
 use heapr_vulkan::{
-    DedicatedBuffer, Location, VkBackend, VkErr, VkPolicy, allocate, memory_type_for,
+    DedicatedBuffer, Location, MemoryTypeSel, VkBackend, VkErr, VkPolicy, allocate, memory_type_for,
 };
 
 const MIB: u64 = 1 << 20;
@@ -470,4 +470,50 @@ fn a_dedicated_block_of_the_wrong_size_is_refused_by_the_backend() {
     // SAFETY: the buffer was never bound or used.
     unsafe { ctx.device.destroy_buffer(buffer, None) };
     heap.destroy_all();
+}
+
+#[test]
+#[ignore = "requires a Vulkan GPU"]
+fn an_explicit_type_is_mapped_exactly_when_it_is_host_visible() {
+    let Some(ctx) = Ctx::new() else { return };
+    let (buffer, reqs) = ctx.buffer(64 * 1024, false);
+    let count = ctx.props.memory_type_count;
+    let accepted = |ty: &u32| reqs.memory_type_bits & (1 << ty) != 0;
+    let flags = |ty: u32| ctx.props.memory_types[ty as usize].property_flags;
+    let host_visible = (0..count).filter(accepted).find(|&ty| ctx.host_visible(ty));
+    let device_only = (0..count).filter(accepted).find(|&ty| {
+        !ctx.host_visible(ty) && flags(ty).contains(vk::MemoryPropertyFlags::DEVICE_LOCAL)
+    });
+    let (Some(host_visible), Some(device_only)) = (host_visible, device_only) else {
+        eprintln!("skipped: the device lacks a host-visible type or a device-local-only type");
+        // SAFETY: the buffer was never bound or used.
+        unsafe { ctx.device.destroy_buffer(buffer, None) };
+        return;
+    };
+
+    for (ty, mapped) in [(host_visible, true), (device_only, false)] {
+        let mut heap = ctx.heap(false);
+        let placed = allocate(&mut heap, MemoryTypeSel::Explicit(ty), reqs, None, |_| {
+            Ok::<(), Infallible>(())
+        })
+        .unwrap_or_else(|e| panic!("type {ty}: {e}"));
+        let alloc = placed.allocation;
+        assert_eq!(
+            (placed.first_type, placed.memory_type, alloc.memory_type()),
+            (ty, ty, ty)
+        );
+        assert_eq!(heap.mapped_ptr(&alloc).is_some(), mapped, "type {ty}");
+        assert_eq!(heap.backend().live_blocks(ty).total(), 1, "type {ty}");
+        assert_eq!(
+            heap.backend().live_total().total(),
+            1,
+            "no other type: {ty}"
+        );
+        heap.free(alloc);
+        // The policy keeps the emptied shared block, and `Heap` has no destroying `Drop`.
+        let backend = heap.destroy_all();
+        assert_eq!(backend.live_total().total(), 0, "type {ty}: destroy_all");
+    }
+    // SAFETY: the buffer was never bound or used.
+    unsafe { ctx.device.destroy_buffer(buffer, None) };
 }

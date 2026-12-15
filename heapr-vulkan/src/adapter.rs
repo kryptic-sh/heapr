@@ -6,15 +6,37 @@ use crate::error::VkErr;
 use crate::limits::heap_size;
 use crate::location::{Location, host_coherent_type, memory_type_for};
 
+/// How [`allocate`] chooses the memory type: by [`Location`], or the exact type the caller names.
+///
+/// A [`Location`] converts into the first (`allocate(&mut heap, Location::GpuOnly, ..)` reads as it
+/// always did). Policy stays with the caller: [`Explicit`](Self::Explicit) honours the type it is
+/// given and decides nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemoryTypeSel {
+    /// [`memory_type_for`] picks the type, and [`Location::CpuToGpu`] retries in host memory.
+    Location(Location),
+    /// Exactly this memory type index: no other type is tried, whatever the properties of the
+    /// type or of the others. A type the device does not have, or one `reqs.memory_type_bits`
+    /// excludes, is [`VkErr::NoCompatibleMemoryType`] and calls nothing.
+    Explicit(u32),
+}
+
+impl From<Location> for MemoryTypeSel {
+    fn from(loc: Location) -> Self {
+        Self::Location(loc)
+    }
+}
+
 /// Where [`allocate`] put an allocation.
 #[derive(Debug)]
 pub struct Placed {
     /// What the heap returned.
     pub allocation: Allocation,
-    /// The memory type [`memory_type_for`] chose first.
+    /// The memory type chosen first: [`memory_type_for`]'s for a [`Location`], the named type for
+    /// [`MemoryTypeSel::Explicit`].
     pub first_type: u32,
     /// The memory type the allocation is in: `first_type`, or the host-coherent type of the
-    /// retry.
+    /// retry (never for [`MemoryTypeSel::Explicit`]).
     pub memory_type: u32,
 }
 
@@ -32,12 +54,28 @@ pub(crate) struct Chosen<T> {
 /// `Heap::alloc` call in the type it is given.
 pub(crate) fn place<T, E>(
     props: &vk::PhysicalDeviceMemoryProperties,
-    loc: Location,
+    sel: impl Into<MemoryTypeSel>,
     reqs: &vk::MemoryRequirements,
     mut attempt: impl FnMut(u32) -> Result<T, HeapErr<VkErr, E>>,
 ) -> Result<Chosen<T>, HeapErr<VkErr, E>> {
     let no_type = || HeapErr::Backend(VkErr::NoCompatibleMemoryType);
-    let first = memory_type_for(props, loc, reqs.memory_type_bits).ok_or_else(no_type)?;
+    let (first, loc) = match sel.into() {
+        MemoryTypeSel::Location(loc) => (
+            memory_type_for(props, loc, reqs.memory_type_bits).ok_or_else(no_type)?,
+            Some(loc),
+        ),
+        MemoryTypeSel::Explicit(ty) => {
+            // `heap_size` below refuses a type past `memory_type_count`; the bit test is for the
+            // buffer's own mask, and a shift of 32 or more is a type no mask can hold.
+            let allowed = 1u32
+                .checked_shl(ty)
+                .is_some_and(|bit| reqs.memory_type_bits & bit != 0);
+            if !allowed {
+                return Err(no_type());
+            }
+            (ty, None)
+        }
+    };
 
     // As gpu-allocator does, so a request no heap could hold makes no Vulkan call.
     let heap_size = heap_size(props, first).ok_or_else(no_type)?;
@@ -49,7 +87,7 @@ pub(crate) fn place<T, E>(
 
     // A refusal by `admit` is the caller's budget talking, and a bad request fails again: neither
     // is a failure to allocate, so neither is retried.
-    let retry = loc == Location::CpuToGpu && matches!(outcome, Err(HeapErr::Backend(_)));
+    let retry = loc == Some(Location::CpuToGpu) && matches!(outcome, Err(HeapErr::Backend(_)));
     if !retry {
         return outcome.map(|value| Chosen {
             value,
@@ -68,11 +106,15 @@ pub(crate) fn place<T, E>(
     })
 }
 
-/// Allocate `reqs` in `heap` at `loc`: a dedicated block for `dedicated` when it is `Some`, else a
-/// shared range of `reqs.alignment`.
+/// Allocate `reqs` in `heap` at `sel` (a [`Location`] or a [`MemoryTypeSel`]): a dedicated block
+/// for `dedicated` when it is `Some`, else a shared range of `reqs.alignment`.
 ///
-/// The memory type is [`memory_type_for`]`(loc, reqs.memory_type_bits)`. A request bigger than that
-/// type's memory heap fails with [`VkErr::HeapTooSmall`] and calls nothing. For
+/// For a [`Location`] the memory type is [`memory_type_for`]`(loc, reqs.memory_type_bits)`. For
+/// [`MemoryTypeSel::Explicit`] it is the type named: nothing else is tried and there is no retry,
+/// and the type is refused with [`VkErr::NoCompatibleMemoryType`] when the device does not have it
+/// or `reqs.memory_type_bits` excludes it. The heap-size check and the mapping rule (a block is
+/// mapped exactly when its type is host-visible) are the same for both. A request bigger than the
+/// chosen type's memory heap fails with [`VkErr::HeapTooSmall`] and calls nothing. For
 /// [`Location::CpuToGpu`], any failure of that first attempt is retried once in the first type the
 /// buffer accepts with `HOST_VISIBLE | HOST_COHERENT` (staging memory falls back from the
 /// device-local window to host memory), even when that is the type that failed. A
@@ -99,13 +141,13 @@ pub(crate) fn place<T, E>(
 /// [`HeapTooSmall`](VkErr::HeapTooSmall) (permanent for that type: do not retry it).
 pub fn allocate<P: Policy, E>(
     heap: &mut Heap<VkBackend, P>,
-    loc: Location,
+    sel: impl Into<MemoryTypeSel>,
     reqs: vk::MemoryRequirements,
     dedicated: Option<DedicatedBuffer>,
     mut admit: impl FnMut(&Commit) -> Result<(), E>,
 ) -> Result<Placed, HeapErr<VkErr, E>> {
     let props = *heap.backend().memory_properties();
-    let chosen = place(&props, loc, &reqs, |memory_type| {
+    let chosen = place(&props, sel, &reqs, |memory_type| {
         let request = match dedicated {
             Some(dedicated) => Request::dedicated(memory_type, reqs.size, dedicated),
             None => Request::shared(memory_type, reqs.size, reqs.alignment),
@@ -359,5 +401,89 @@ mod tests {
         let placed = out.unwrap();
         assert_eq!(calls, [2]);
         assert_eq!((placed.first_type, placed.memory_type), (2, 2));
+    }
+
+    fn explicit(
+        props: &vk::PhysicalDeviceMemoryProperties,
+        ty: u32,
+        bits: u32,
+        size: u64,
+        results: Vec<Res>,
+    ) -> (Outcome, Vec<u32>) {
+        let mut results = results.into_iter();
+        let mut calls = Vec::new();
+        let mut r = reqs(size);
+        r.memory_type_bits = bits;
+        let out = place(props, MemoryTypeSel::Explicit(ty), &r, |t| {
+            calls.push(t);
+            results.next().expect("more attempts than the test planned")
+        });
+        (out, calls)
+    }
+
+    #[test]
+    fn an_explicit_type_is_honoured_even_when_a_preferred_type_exists() {
+        let p = discrete([1 << 30; 3]);
+        // For `GpuOnly` the preferred type is 0 (VRAM); naming 1 (host RAM) must win.
+        let (by_loc, _) = run(&p, Location::GpuOnly, 64, vec![Ok(0)]);
+        assert_eq!(by_loc.unwrap().first_type, 0);
+        for ty in 0..3 {
+            let (out, calls) = explicit(&p, ty, u32::MAX, 64, vec![Ok(6)]);
+            let placed = out.unwrap();
+            assert_eq!(calls, [ty]);
+            assert_eq!((placed.first_type, placed.memory_type), (ty, ty));
+        }
+    }
+
+    #[test]
+    fn an_explicit_type_is_not_retried_in_another() {
+        let p = discrete([1 << 30; 3]);
+        let (out, calls) = explicit(&p, 2, u32::MAX, 64, vec![oom()]);
+        assert_eq!(out.unwrap_err(), HeapErr::Backend(VkErr::OutOfMemory));
+        assert_eq!(calls, [2]);
+    }
+
+    #[test]
+    fn an_explicit_type_the_device_does_not_have_is_refused() {
+        let p = discrete([1 << 30; 3]);
+        for ty in [3, 31, 32, 1000, u32::MAX] {
+            let (out, calls) = explicit(&p, ty, u32::MAX, 64, vec![]);
+            assert_eq!(
+                out.unwrap_err(),
+                HeapErr::Backend(VkErr::NoCompatibleMemoryType),
+                "{ty}"
+            );
+            assert!(calls.is_empty(), "{ty}");
+        }
+    }
+
+    #[test]
+    fn an_explicit_type_outside_the_memory_type_bits_is_refused() {
+        let p = discrete([1 << 30; 3]);
+        let (out, calls) = explicit(&p, 1, 0b101, 64, vec![]);
+        assert_eq!(
+            out.unwrap_err(),
+            HeapErr::Backend(VkErr::NoCompatibleMemoryType)
+        );
+        assert!(calls.is_empty());
+        let (out, calls) = explicit(&p, 2, 0b101, 64, vec![Ok(1)]);
+        assert!(out.is_ok());
+        assert_eq!(calls, [2]);
+    }
+
+    #[test]
+    fn an_explicit_type_keeps_the_heap_size_check() {
+        let p = discrete([1 << 30, 1 << 30, 256 << 20]);
+        let (out, calls) = explicit(&p, 2, u32::MAX, 512 << 20, vec![]);
+        assert_eq!(out.unwrap_err(), HeapErr::Backend(VkErr::HeapTooSmall));
+        assert!(calls.is_empty());
+    }
+
+    #[test]
+    fn a_location_converts_to_its_selector() {
+        assert_eq!(
+            MemoryTypeSel::from(Location::GpuToCpu),
+            MemoryTypeSel::Location(Location::GpuToCpu)
+        );
     }
 }

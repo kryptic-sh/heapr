@@ -10,7 +10,8 @@
 //! - [`DedicatedBuffer`] wraps a buffer and its requirement size for a dedicated block, built
 //!   through an `unsafe` constructor, so the backend can refuse a size that does not match.
 //! - [`allocate`] ties them together for one buffer: type selection, the heap-size check and the
-//!   `CpuToGpu` retry that gpu-allocator makes.
+//!   `CpuToGpu` retry that gpu-allocator makes. A [`MemoryTypeSel::Explicit`] names the memory type
+//!   instead of a [`Location`], and is honoured as given.
 //!
 //! Two departures from gpu-allocator 0.28, for code that mirrors its sizing rules: the backend
 //! refuses any block bigger than its type's memory heap ([`VkErr::HeapTooSmall`]), so the
@@ -61,7 +62,7 @@ mod limits;
 mod location;
 mod policy;
 
-pub use adapter::{Placed, allocate};
+pub use adapter::{MemoryTypeSel, Placed, allocate};
 pub use backend::{BlockCounts, DedicatedBuffer, VkBackend, VkBlock};
 pub use error::VkErr;
 pub use location::{Location, memory_type_for};

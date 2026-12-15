@@ -16,7 +16,10 @@ follows gpu-allocator 0.28's rules for picking and sizing device memory.
 - `DedicatedBuffer`: a buffer with its requirement size, for a dedicated block;
   built through an `unsafe` constructor, and the backend refuses a mismatch.
 - `allocate`: one buffer's memory through a `heapr::Heap`, with the heap-size
-  check and the `CpuToGpu` retry in host memory that gpu-allocator makes.
+  check and the `CpuToGpu` retry in host memory that gpu-allocator makes. It
+  takes a `Location` or a `MemoryTypeSel`, whose `Explicit(ty)` allocates in
+  exactly that memory type (no fallback; an unknown or masked-out type is
+  `VkErr::NoCompatibleMemoryType`).
 
 It has no lock, and it does not handle images, buffer-image granularity or
 pools. `VkBackend::new` and `DedicatedBuffer::new` are `unsafe`: see each
