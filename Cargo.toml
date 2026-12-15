@@ -1,6 +1,6 @@
 [package]
 name = "heapr"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 # Edition 2024 itself needs 1.85; nothing in the crate asks for more (checked
 # with `cargo +1.85.0 test`).

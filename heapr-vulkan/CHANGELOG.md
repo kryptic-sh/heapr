@@ -7,10 +7,12 @@ and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 The workspace is released under one `v*` tag, named for heapr's version, so
-heapr-vulkan 0.1.0 ships in tag `v0.2.0`. heapr's own changes are in the
-[root changelog](../CHANGELOG.md).
+heapr-vulkan 0.1.0 shipped in tag `v0.2.0` and 0.2.0 ships in tag `v0.2.1`.
+heapr's own changes are in the [root changelog](../CHANGELOG.md).
 
 ## [Unreleased]
+
+## [0.2.0] - 2026-12-15
 
 ### Added
 
@@ -27,8 +29,7 @@ heapr-vulkan 0.1.0 ships in tag `v0.2.0`. heapr's own changes are in the
 - `allocate`'s second parameter is `impl Into<MemoryTypeSel>` where it was a
   `Location`. A call that passes a `Location` compiles as before, but an
   argument whose type used to be inferred from that parameter now fails with
-  "type annotations needed": an unannotated closure parameter,
-  `Default::default()` or `x.into()`.
+  "type annotations needed": an unannotated closure parameter or `x.into()`.
 
 ## [0.1.0] - 2026-12-14
 
@@ -64,5 +65,6 @@ First release: the Vulkan adapter for heapr over ash 0.38.
   `HeapTooSmall`, `DedicatedSizeMismatch`, `Map(vk::Result)` and
   `Vk(vk::Result)`. The crate has no lock and no images, granularity or pools.
 
-[Unreleased]: https://github.com/kryptic-sh/heapr/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/kryptic-sh/heapr/compare/v0.2.1...HEAD
+[0.2.0]: https://github.com/kryptic-sh/heapr/releases/tag/v0.2.1
 [0.1.0]: https://github.com/kryptic-sh/heapr/releases/tag/v0.2.0

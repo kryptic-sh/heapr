@@ -9,6 +9,13 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-15
+
+The `v0.2.1` tag also ships `heapr-vulkan` 0.2.0, which takes a memory type
+selector in `allocate`; see its
+[changelog](https://github.com/kryptic-sh/heapr/blob/v0.2.1/heapr-vulkan/CHANGELOG.md).
+This release has no change to `heapr` itself.
+
 ## [0.2.0] - 2026-12-14
 
 The `v0.2.0` tag also ships `heapr-vulkan` 0.1.0, the Vulkan adapter; see its
@@ -111,6 +118,7 @@ the `Heap` carves them into ranges. The crate is `#![no_std]` (it needs
   destroying or dropping them, for a device that may still be using the memory.
   Dropping a heap destroys nothing.
 
-[Unreleased]: https://github.com/kryptic-sh/heapr/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/kryptic-sh/heapr/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/kryptic-sh/heapr/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/kryptic-sh/heapr/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/kryptic-sh/heapr/releases/tag/v0.1.0
