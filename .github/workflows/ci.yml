@@ -33,92 +33,62 @@ concurrency:
     github.ref_type == 'branch') }}
 
 jobs:
-  fmt:
-    name: rustfmt
+  # The checks every OS runs are one job per OS, because macOS runners are
+  # scarce and a job per check queues for one each time. `rust-checks` runs
+  # clippy, the build, the tests and the doc tests of every workspace member,
+  # and names each check that failed. The GPU tests of heapr-vulkan are ignored:
+  # CI has no GPU. Of the three OS jobs, only this one runs rustfmt, rustdoc,
+  # cargo-machete, cargo-deny and cargo-audit.
+  linux:
+    name: Linux (fmt, clippy, tests, doc, machete, deny, audit)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: kryptic-sh/actions/rust-setup@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
-        with:
-          components: rustfmt
-          cache: 'false'
-      - run: cargo fmt --all --check
-
-  clippy:
-    name: clippy ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Not rust-setup: this job runs on macOS and Windows too, and the action
-      # is for Linux runners only. With no toolchain input the action installs
-      # what rust-toolchain.toml names; the update brings a runner's older
-      # preinstalled stable to the latest.
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
-        with:
-          components: clippy
-          cache: false
-      - run: rustup update --no-self-update stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run:
-          cargo clippy --workspace --all-targets --all-features -- -D warnings
-
-  machete:
-    name: cargo-machete (unused deps)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: kryptic-sh/actions/machete@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
-
-  deny:
-    name: cargo-deny
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: kryptic-sh/actions/cargo-deny@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
-
-  audit:
-    name: cargo-audit
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The lockfile is not tracked (a library), and cargo-audit reads one.
+      # The lockfile is not tracked (a library), and cargo-audit and `--locked`
+      # read one.
       - run: cargo generate-lockfile
-      - uses: kryptic-sh/actions/cargo-audit@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
+      - id: checks
+        uses: kryptic-sh/actions/rust-checks@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
+        with:
+          all-features: 'true'
+          extra-clippy-args: --all-features
+          nextest-args: --no-fail-fast
+          cache-on-failure: 'false'
+          fmt: 'true'
+          doc: 'true'
+          machete: 'true'
+          deny: 'true'
+          audit: 'true'
 
-  test:
-    name: test ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+  # The `linux` job's clippy, build, tests and doc tests, on Windows.
+  windows:
+    name: Windows (clippy, tests)
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Not rust-setup, as in clippy: this job runs on macOS and Windows too.
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      - run: cargo generate-lockfile
+      - id: checks
+        uses: kryptic-sh/actions/rust-checks@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
         with:
-          cache: false
-      - run: rustup update --no-self-update stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # Runs the unit, integration and doc tests of every workspace member. The GPU
-      # tests of heapr-vulkan are ignored: CI has no GPU.
-      - run: cargo test --workspace --all-features --no-fail-fast
+          all-features: 'true'
+          extra-clippy-args: --all-features
+          nextest-args: --no-fail-fast
+          cache-on-failure: 'false'
 
-  doc:
-    name: rustdoc
-    runs-on: ubuntu-latest
-    env:
-      RUSTDOCFLAGS: '-D warnings'
+  # The `linux` job's clippy, build, tests and doc tests, on macOS.
+  macos:
+    name: macOS (clippy, tests)
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: kryptic-sh/actions/rust-setup@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
+      - run: cargo generate-lockfile
+      - id: checks
+        uses: kryptic-sh/actions/rust-checks@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
         with:
-          cache: 'false'
-      - run: cargo doc --workspace --no-deps --all-features
+          all-features: 'true'
+          extra-clippy-args: --all-features
+          nextest-args: --no-fail-fast
+          cache-on-failure: 'false'
 
   msrv:
     name: msrv (rust-version)
@@ -134,8 +104,7 @@ jobs:
       - id: msrv
         shell: bash
         run: |
-          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name=="heapr") | .rust_version // empty')
-          test -n "$version"
+          version=$(cargo metadata --no-deps --format-version 1 | jq -er '.packages[] | select(.name=="heapr") | .rust_version')
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: kryptic-sh/actions/rust-setup@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
         with:
@@ -171,8 +140,7 @@ jobs:
 
   ci-result:
     name: CI result
-    needs:
-      [fmt, clippy, machete, deny, audit, test, doc, msrv, rehearse-release]
+    needs: [linux, windows, macos, msrv, rehearse-release]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -189,7 +157,7 @@ jobs:
   # it runs with if: always().
   publish-crates:
     name: publish to crates.io
-    needs: [fmt, clippy, machete, deny, audit, test, doc, msrv]
+    needs: [linux, windows, macos, msrv]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -213,7 +181,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         shell: bash
         run: |
-          crate=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name=="heapr") | .version')
+          crate=$(cargo metadata --no-deps --format-version 1 | jq -er '.packages[] | select(.name=="heapr") | .version')
           if [ "${TAG#v}" != "$crate" ]; then
             echo "tag $TAG does not match Cargo.toml version $crate"
             exit 1
