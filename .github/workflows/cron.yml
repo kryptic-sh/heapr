@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: kryptic-sh/actions/cargo-deny@70a74f0c11e1d292a9f60511fd4e47a1ee1da217 # v0.6.4
+      - uses: kryptic-sh/actions/cargo-deny@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
 
   audit:
     name: cargo-audit
@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The lockfile is not tracked (a library), and cargo-audit reads one.
       - run: cargo generate-lockfile
-      - uses: kryptic-sh/actions/cargo-audit@70a74f0c11e1d292a9f60511fd4e47a1ee1da217 # v0.6.4
+      - uses: kryptic-sh/actions/cargo-audit@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
 
   miri:
     name: Miri
@@ -41,7 +41,7 @@ jobs:
       # here. The action passes each line below to `cargo miri test` as it is,
       # and without --workspace that is the root package only: Miri runs heapr,
       # not heapr-vulkan, which is FFI that Miri cannot run.
-      - uses: kryptic-sh/actions/miri@70a74f0c11e1d292a9f60511fd4e47a1ee1da217 # v0.6.4
+      - uses: kryptic-sh/actions/miri@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
         with:
           # Nightly moves every week, so a cache would never be reused.
           cache: 'false'

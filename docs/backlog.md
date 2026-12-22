@@ -80,9 +80,10 @@ Open work only. Delete an entry when it ships.
 
 ## Project pages on kryptic.sh
 
-The `homepage` field points at https://www.kryptic.sh/projects/heapr/, which is
-a 404, as is rngr's page. The kryptic.sh site needs project pages for heapr and
-rngr; until then crates.io shows these links.
+heapr has no page on kryptic.sh (https://www.kryptic.sh/projects/heapr/ is a
+404, as is rngr's), so neither crate sets `homepage` and crates.io links the
+repository only. Once the site has a heapr page, add `homepage` to
+`[workspace.package]` and `homepage.workspace = true` to each member.
 
 ## Release environment
 

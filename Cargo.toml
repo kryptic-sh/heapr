@@ -1,15 +1,12 @@
 [package]
 name = "heapr"
 version = "0.2.2"
-edition = "2024"
-# Edition 2024 itself needs 1.85; nothing in the crate asks for more (checked
-# with `cargo +1.85.0 test`).
-rust-version = "1.85"
+edition.workspace = true
+rust-version.workspace = true
 description = "GPU memory sub-allocator core: TLSF ranges over backend-owned blocks, no GPU API in it"
-license = "MIT"
-repository = "https://github.com/kryptic-sh/heapr"
-homepage = "https://www.kryptic.sh/projects/heapr/"
-authors = ["mxaddict <mxaddict@kryptic.sh>"]
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
 keywords = ["gpu", "allocator", "tlsf", "vulkan", "memory"]
 categories = ["memory-management", "graphics", "no-std"]
 # Repository tooling: CI and plans. The crate's code and tests never read them.
@@ -22,3 +19,13 @@ rngr = "0.1"
 
 [workspace]
 members = [".", "heapr-vulkan"]
+
+[workspace.package]
+edition = "2024"
+# Edition 2024 itself needs 1.85, and nothing in the workspace asks for more:
+# ash 0.38, heapr-vulkan's dependency, asks for 1.69. The msrv job in ci.yml
+# tests the workspace on it.
+rust-version = "1.85"
+license = "MIT"
+repository = "https://github.com/kryptic-sh/heapr"
+authors = ["mxaddict <mxaddict@kryptic.sh>"]

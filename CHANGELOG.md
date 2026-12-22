@@ -9,6 +9,12 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Changed
+
+- The `heapr` package no longer sets a `homepage`: it pointed at
+  https://www.kryptic.sh/projects/heapr/, which does not exist. crates.io links
+  the repository only.
+
 ## [0.2.2] - 2026-12-15
 
 The `v0.2.2` tag ships `heapr-vulkan` 0.2.0 unchanged; its

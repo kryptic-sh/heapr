@@ -1,14 +1,12 @@
 [package]
 name = "heapr-vulkan"
 version = "0.2.0"
-edition = "2024"
-# heapr's own floor; ash 0.38 asks for 1.69.
-rust-version = "1.85"
+edition.workspace = true
+rust-version.workspace = true
 description = "Vulkan adapter for the heapr GPU memory sub-allocator: memory type selection, device memory blocks and a block-size policy over ash"
-license = "MIT"
-repository = "https://github.com/kryptic-sh/heapr"
-homepage = "https://www.kryptic.sh/projects/heapr/"
-authors = ["mxaddict <mxaddict@kryptic.sh>"]
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
 keywords = ["gpu", "allocator", "vulkan", "ash", "memory"]
 categories = ["memory-management", "graphics"]
 

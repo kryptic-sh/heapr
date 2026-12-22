@@ -12,6 +12,12 @@ heapr's own changes are in the [root changelog](../CHANGELOG.md).
 
 ## [Unreleased]
 
+### Changed
+
+- The `heapr-vulkan` package no longer sets a `homepage`: it pointed at
+  https://www.kryptic.sh/projects/heapr/, which does not exist. crates.io links
+  the repository only.
+
 ## [0.2.0] - 2026-12-15
 
 ### Added
