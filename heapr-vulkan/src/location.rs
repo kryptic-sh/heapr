@@ -1,5 +1,7 @@
 use ash::vk;
 
+use crate::limits::is_feature_gated;
+
 /// Where a buffer's memory should live, as gpu-allocator's `MemoryLocation` says it.
 ///
 /// ```
@@ -42,8 +44,9 @@ impl Location {
     }
 }
 
-/// The first memory type, in index order, that `type_bits` allows and whose flags contain `flags`.
-/// Only the first `memory_type_count` entries of `props` exist.
+/// The first memory type, in index order, that `type_bits` allows and whose flags contain `flags`
+/// and which needs no device feature ([`is_feature_gated`]). Only the first `memory_type_count`
+/// entries of `props` exist.
 fn find_type(
     props: &vk::PhysicalDeviceMemoryProperties,
     type_bits: u32,
@@ -53,14 +56,18 @@ fn find_type(
     (0..count)
         .find(|&i| {
             // A type index is below 32 (`VK_MAX_MEMORY_TYPES`), so the shift cannot overflow.
-            type_bits & (1 << i) != 0 && props.memory_types[i].property_flags.contains(flags)
+            type_bits & (1 << i) != 0
+                && props.memory_types[i].property_flags.contains(flags)
+                && !is_feature_gated(props, i as u32)
         })
         .map(|i| i as u32)
 }
 
 /// The memory type for `loc` among those `type_bits` (from `vk::MemoryRequirements`) allows: the
 /// first type, in index order, whose flags contain the location's preferred flags, else the first
-/// whose flags contain its required flags, as gpu-allocator 0.28 picks.
+/// whose flags contain its required flags, as gpu-allocator 0.28 picks. Unlike gpu-allocator, a
+/// `PROTECTED` or `DEVICE_COHERENT_AMD` type, or one in a `TILE_MEMORY_QCOM` heap, is never picked:
+/// allocating from one needs a device feature, and [`VkBackend`](crate::VkBackend) refuses it.
 ///
 /// | location | preferred | required |
 /// | --- | --- | --- |
@@ -179,6 +186,37 @@ mod tests {
         assert_eq!(memory_type_for(&p, Location::GpuOnly, 0b1_0000), None);
         p.memory_type_count = 5;
         assert_eq!(memory_type_for(&p, Location::GpuOnly, 0b1_0000), Some(4));
+    }
+
+    #[test]
+    fn a_type_that_needs_a_device_feature_is_never_picked() {
+        for flag in [
+            vk::MemoryPropertyFlags::PROTECTED,
+            vk::MemoryPropertyFlags::DEVICE_COHERENT_AMD,
+        ] {
+            let p = test_props(&[DL | HV | HC | flag, DL | HV | HC]);
+            for loc in [Location::GpuOnly, Location::CpuToGpu, Location::GpuToCpu] {
+                assert_eq!(memory_type_for(&p, loc, ALL), Some(1), "{loc:?} {flag:?}");
+                assert_eq!(memory_type_for(&p, loc, 0b01), None, "{loc:?} {flag:?}");
+            }
+            assert_eq!(host_coherent_type(&p, ALL), Some(1), "{flag:?}");
+            assert_eq!(host_coherent_type(&p, 0b01), None, "{flag:?}");
+        }
+    }
+
+    #[test]
+    fn a_type_in_a_tile_memory_heap_is_never_picked() {
+        let mut p = test_props(&[DL | HV | HC, DL | HV | HC]);
+        p.memory_types[1].heap_index = 1;
+        p.memory_heap_count = 2;
+        // `VK_MEMORY_HEAP_TILE_MEMORY_BIT_QCOM` is bit 3.
+        p.memory_heaps[0].flags = vk::MemoryHeapFlags::from_raw(1 << 3);
+        for loc in [Location::GpuOnly, Location::CpuToGpu, Location::GpuToCpu] {
+            assert_eq!(memory_type_for(&p, loc, ALL), Some(1), "{loc:?}");
+            assert_eq!(memory_type_for(&p, loc, 0b01), None, "{loc:?}");
+        }
+        assert_eq!(host_coherent_type(&p, ALL), Some(1));
+        assert_eq!(host_coherent_type(&p, 0b01), None);
     }
 
     #[test]

@@ -5,11 +5,13 @@ memory sub-allocator core. It builds on [ash](https://crates.io/crates/ash) and
 follows gpu-allocator 0.28's rules for picking and sizing device memory.
 
 - `Location` and `memory_type_for`: pick a memory type (`GpuOnly`, `CpuToGpu`,
-  `GpuToCpu`) from a buffer's requirements, preferred flags first.
+  `GpuToCpu`) from a buffer's requirements, preferred flags first, never a type
+  that needs a device feature.
 - `VkBackend`: the `heapr::HeapBackend`. It allocates `VkDeviceMemory` blocks
   (chaining the device-address flag and, for a dedicated block, the buffer),
   maps host-visible blocks whole, frees them, and counts the live blocks per
-  type and kind.
+  type and kind. It refuses the types that need a device feature: `PROTECTED`,
+  `DEVICE_COHERENT_AMD`, or in a `TILE_MEMORY_QCOM` heap.
 - `VkPolicy` and `AllocationSizes`: the block schedule (4 MiB doubling to 256
   MiB for device memory and 64 MiB for host-visible memory, by default) and
   keeping the last empty block of a type.

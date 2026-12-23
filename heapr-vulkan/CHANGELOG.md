@@ -18,6 +18,27 @@ heapr's own changes are in the [root changelog](../CHANGELOG.md).
   https://www.kryptic.sh/projects/heapr/, which does not exist. crates.io links
   the repository only.
 
+### Fixed
+
+Safe code could make invalid Vulkan calls after `VkBackend::new`:
+
+- `create_block` passed a size of 0 to `vkAllocateMemory` when called directly.
+  It now panics; `Heap::alloc` already refused a size of 0.
+- `destroy_block` freed a block made by another `VkBackend`, possibly on another
+  device. It now panics and frees nothing: give each block back to the backend
+  that made it.
+- `PROTECTED` and `DEVICE_COHERENT_AMD` memory types, and types in a
+  `TILE_MEMORY_QCOM` heap, could be allocated from, which Vulkan forbids without
+  the matching device feature. The backend now refuses them
+  (`VkErr::NoCompatibleMemoryType`), and `memory_type_for` and `allocate` never
+  pick them. This holds even with the feature enabled, so a caller who relied on
+  such a type has no way to use it through this crate now.
+- Two `# Safety` sections left out conditions the caller has to meet, so check
+  that yours do. For `VkBackend::new`: the device is made from one physical
+  device, not a group, and stays within `maxMemoryAllocationCount`, counting
+  allocations made elsewhere. For `DedicatedBuffer::new`: the buffer is made
+  without `VK_BUFFER_CREATE_SPARSE_BINDING_BIT`.
+
 ## [0.2.0] - 2026-12-15
 
 ### Added

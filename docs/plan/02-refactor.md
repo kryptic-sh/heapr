@@ -2,16 +2,17 @@
 
 ## Status
 
-Planned, 2026-12-23, asked for by the owner. Nothing has landed. The owner has
-approved slice 0, which is being done on `fix/vk-checks` and stays here until it
-lands; nothing else starts until the owner says so. The rules are in
-[AGENTS.md](../../AGENTS.md).
+Planned, 2026-12-23, asked for by the owner. The `VkBackend` gaps, which were
+slice 0, are closed, and ship as a patch release, `heapr` 0.2.3 and
+`heapr-vulkan` 0.2.1, before any slice that breaks the API. Nothing else starts
+until the owner says so. The rules are in [AGENTS.md](../../AGENTS.md).
 
 ## Survey
 
-The tree has 2,550 lines of production Rust and 2,578 of test Rust (inline test
-modules and `tests/`). It has no other code besides the two workflows, which are
-within the limits. No file is past 1,500 production or 3,000 test lines.
+When surveyed, before the `VkBackend` fix, the tree had 2,550 lines of
+production Rust and 2,578 of test Rust (inline test modules and `tests/`). It
+had no other code besides the two workflows, which are within the limits. No
+file is past 1,500 production or 3,000 test lines.
 
 | File              | Prod / test | Verdict                                                                |
 | ----------------- | ----------- | ---------------------------------------------------------------------- |
@@ -46,10 +47,10 @@ skimmed. The other files are one responsibility each and are not split.
 | Function                                  | Lines | Cut at                                                                                         | Slice |
 | ----------------------------------------- | ----- | ---------------------------------------------------------------------------------------------- | ----- |
 | `Heap::alloc`                             | 103   | one method per `Commit` arm; the `Own` and `Personal` methods merge in a later commit          | 3     |
-| `VkBackend::create_block`                 | 79    | allocate (check, chain, `vkAllocateMemory`), then map the block whole                          | 5     |
+| `VkBackend::create_block`                 | 82    | allocate (check, chain, `vkAllocateMemory`), then map the block whole                          | 5     |
 | `run_case` in `tests/heap.rs`             | 278   | the model's expected commit and slot; the checks of one allocation; the checks after each step | 6     |
 | `run_case` in `src/tlsf/tests.rs`         | 94    | one allocation step against the model; the checks after each step                              | 6     |
-| `exercise` in `heapr-vulkan/tests/gpu.rs` | 115   | check the reports; bind and read the address; round trip the mapping; free and destroy         | 5     |
+| `exercise` in `heapr-vulkan/tests/gpu.rs` | 116   | check the reports; bind and read the address; round trip the mapping; free and destroy         | 5     |
 | `Ctx::new` in `heapr-vulkan/tests/gpu.rs` | 86    | make the instance; make the device                                                             | 5     |
 
 ## Names
@@ -107,7 +108,7 @@ stay.
 
 - **Lints not adopted.** There is no `[workspace.lints.clippy]`, and neither
   member has `lints.workspace = true`. `redundant_pub_crate` has candidates:
-  `grep -rn 'pub(crate)' src heapr-vulkan/src` gives 10 lines. What the other
+  `grep -rn 'pub(crate)' src heapr-vulkan/src` gives 11 lines. What the other
   lints find is not known, as clippy was not run.
 - **Error sources.** `HeapErr` and `VkErr` implement `Error` without `source`.
   `VkErr::Map` and `VkErr::Vk` return their `vk::Result`. What `HeapErr` returns
@@ -137,37 +138,9 @@ The MSRV is 1.85. No slice may use a later feature, `let` chains included.
 
 ## Slices, in build order
 
-The fixes come first, then moves, cuts, renames and idiom. Slice 2 also holds an
-idiom change, as both its parts are in `src/tlsf/`. Each slice is one coder and
-one review. A move or a cut is one commit each.
-
-0. **Close the `VkBackend` gaps** in the [backlog](../backlog.md). No new
-   `VkErr` variant, so this is a patch release.
-   - `create_block` asserts `size > 0`, under `# Panics`. The assert sits in
-     `check_block`, so a test without a GPU covers it.
-   - `VkBlock` keeps the id of the backend that made it, from a counter in
-     `heapr-vulkan`, and `destroy_block` asserts it, under `# Panics`. A device
-     handle would not tell two backends on one device apart, and their counts
-     would go wrong. The GPU test matches the panic message: without the assert,
-     a debug build also panics, on the count, after the free. The refused block
-     is dropped unfreed, so the test saves `block.memory()` first and frees it
-     by hand.
-   - `check_block` refuses `PROTECTED` and `DEVICE_COHERENT_AMD` types with
-     `NoCompatibleMemoryType`, and `find_type` skips them, so no `Location`
-     picks one. A caller who enabled either feature loses those types, as the
-     backend cannot know which features are on.
-   - `VkBackend::new`'s `# Safety` asks the caller to stay under
-     `maxMemoryAllocationCount`, counting allocations made elsewhere.
-   - Docs: a `heapr-vulkan` changelog entry (both asserts, the refused types,
-     the new `# Safety` line), and the docs that would then be wrong:
-     `memory_type_for`, "Two departures from gpu-allocator" in `lib.rs`,
-     `VkErr::NoCompatibleMemoryType`, and `MemoryTypeSel::Explicit`, which says
-     a type is taken whatever its properties.
-   - Add `/AGENTS.md` to `exclude` in the root `Cargo.toml`, which keeps only
-     `/.github/` and `/docs/` out of the package today.
-
-   It releases `heapr` 0.2.3 and `heapr-vulkan` 0.2.1. The tag follows `heapr`,
-   and the publish fails if a changed crate keeps its published version.
+Moves come first, then cuts, renames and idiom. Slice 2 also holds an idiom
+change, as both its parts are in `src/tlsf/`. Each slice is one coder and one
+review. A move or a cut is one commit each.
 
 1. **Move `src/heap.rs` into `heap/`.** First commit: `git mv` to `heap/mod.rs`,
    and `src/heap.rs` becomes `src/heap/` in AGENTS.md. Then one commit per
@@ -187,13 +160,13 @@ one review. A move or a cut is one commit each.
 4. **Remove the repeated code in `heapr`:** `Block`'s backing and the `BlockId`
    constructor.
 5. **Cut `VkBackend::create_block`, and `exercise` and `Ctx::new`** in `gpu.rs`.
-   After slice 0, what `check_block` refuses and what `VkBackend::new` and
+   What `check_block` refuses and what `VkBackend::new` and
    `DedicatedBuffer::new` ask of the caller cover the allocation, so that step
-   can be a safe function that calls `check_block` itself. Before slice 0 they
-   do not. The mapping step cannot enforce its conditions, so it is an
-   `unsafe fn` with `# Safety`. Every `// SAFETY:` comment is checked again, and
-   a mapping failure still frees the memory. CI never runs this `unsafe`, so the
-   slice waits for normal mode and a GPU run.
+   can be a safe function that calls `check_block` itself. The mapping step
+   cannot enforce its conditions, so it is an `unsafe fn` with `# Safety`. Every
+   `// SAFETY:` comment is checked again, and a mapping failure still frees the
+   memory. CI never runs this `unsafe`, so the slice waits for normal mode and a
+   GPU run.
 6. **Cut the two `run_case` tests.** Same test names, same seeds, same checks in
    the same order, so each seed replays the same case.
 7. **Rename, all but the units,** one commit each: `HeapError`, `VkError`,
@@ -237,17 +210,14 @@ one cut after the last of them, with `heapr-vulkan`'s pin on `heapr` moved to
 Each slice runs the gate in AGENTS.md. What a local Linux run does not prove:
 
 - Windows, macOS and the 1.85 `msrv` job: CI only.
-- The publish rehearsal runs only on `main`, so it is first seen after landing
-  (it matters for slice 0).
-- GPU tests: CI has no GPU. Run them for slices 0, 5, 7, 8 and 11 with
+- The publish rehearsal runs only on `main`, so it is first seen after landing.
+- GPU tests: CI has no GPU. Run them for slices 5, 7, 8 and 11 with
   `VK_LAYER_KHRONOS_validation`, and read the output for `skipped:`.
 - Miri runs weekly on `heapr` only. Run `--lib` and `--doc` by hand for slice 2.
 
 ## Order against other plans and branches
 
-Plan 01 is done. `git branch -r` shows only `main`, and `gh pr list` shows no
-open pull request. Slice 0 is being done on `fix/vk-checks`. Slices 5, 7, 8 and
-11 wait for it, since they touch the same `heapr-vulkan` files.
+Plan 01 is done. Nothing to wait for.
 
 ## Left alone
 

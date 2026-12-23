@@ -3,9 +3,10 @@
 //! index of the physical device (default 0).
 
 use std::convert::Infallible;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use ash::vk;
-use heapr::{AllocationKind, Commit, Heap, HeapErr, Request};
+use heapr::{AllocationKind, BlockKind, Commit, Heap, HeapBackend, HeapErr, Request};
 use heapr_vulkan::{
     DedicatedBuffer, Location, MemoryTypeSel, VkBackend, VkErr, VkPolicy, allocate, memory_type_for,
 };
@@ -117,14 +118,19 @@ impl Ctx {
         }
     }
 
-    fn heap(&self, bda: bool) -> VkHeap {
-        // SAFETY: the device outlives the heap (the context drops last), the properties are its
+    fn backend(&self, bda: bool) -> VkBackend {
+        // SAFETY: the device outlives the backend (the context drops last), the properties are its
         // physical device's, the feature is enabled when `bda` is (the callers check `self.bda`),
-        // the device is Vulkan 1.1 or later (`Ctx::new` skips older ones) and no test frees a block
-        // by hand, nor before the GPU is idle.
-        let backend = unsafe { VkBackend::new(self.device.clone(), self.props, bda) };
+        // the device is Vulkan 1.1 or later (`Ctx::new` skips older ones) and made from that one
+        // physical device, no test frees by hand a block a backend will still free, nor any before
+        // the GPU is idle, and the tests make a handful of allocations, far within
+        // `maxMemoryAllocationCount`.
+        unsafe { VkBackend::new(self.device.clone(), self.props, bda) }
+    }
+
+    fn heap(&self, bda: bool) -> VkHeap {
         Heap::new(
-            backend,
+            self.backend(bda),
             VkPolicy::new(&self.props, self.max_allocation_size),
         )
     }
@@ -198,7 +204,8 @@ fn exercise(ctx: &Ctx, loc: Location, mode: Mode, bda: bool) {
     let mut heap = ctx.heap(bda);
     let (buffer, reqs) = ctx.buffer(mode.size(), bda);
     let dedicated = matches!(mode, Mode::Dedicated).then(|| {
-        // SAFETY: `buffer` is a live, unbound buffer of this device and `reqs` is its requirements.
+        // SAFETY: `buffer` is a live, unbound, non-sparse buffer of this device and `reqs` is its
+        // requirements.
         unsafe { DedicatedBuffer::new(buffer, reqs.size) }
     });
 
@@ -458,8 +465,9 @@ fn a_dedicated_block_of_the_wrong_size_is_refused_by_the_backend() {
     let (buffer, reqs) = ctx.buffer(64 * 1024, false);
     let ty = memory_type_for(&ctx.props, Location::GpuOnly, reqs.memory_type_bits)
         .expect("a type for the buffer");
-    // SAFETY: the buffer is live and unbound, and `reqs.size` is its requirement size. The request
-    // below asks for another size, which the backend must catch before the driver sees it.
+    // SAFETY: the buffer is live, unbound and not sparse, and `reqs.size` is its requirement size.
+    // The request below asks for another size, which the backend must catch before the driver sees
+    // it.
     let dedicated = unsafe { DedicatedBuffer::new(buffer, reqs.size) };
     let request = Request::<VkBackend>::dedicated(ty, reqs.size + reqs.alignment, dedicated);
     let err = heap
@@ -470,6 +478,31 @@ fn a_dedicated_block_of_the_wrong_size_is_refused_by_the_backend() {
     // SAFETY: the buffer was never bound or used.
     unsafe { ctx.device.destroy_buffer(buffer, None) };
     heap.destroy_all();
+}
+
+#[test]
+#[ignore = "requires a Vulkan GPU"]
+fn a_block_of_another_backend_is_refused() {
+    let Some(ctx) = Ctx::new() else { return };
+    let mut maker = ctx.backend(false);
+    let mut other = ctx.backend(false);
+    let ty = memory_type_for(&ctx.props, Location::GpuOnly, u32::MAX).expect("a device-local type");
+    let block = maker
+        .create_block(ty, MIB, BlockKind::Shared)
+        .expect("create_block");
+    // The refused block is dropped unfreed, so keep its memory to free by hand.
+    let memory = block.memory();
+
+    let panic = catch_unwind(AssertUnwindSafe(|| other.destroy_block(block)))
+        .expect_err("another backend's block");
+    // The message, as a backend that freed the block would panic too, on its count.
+    assert_eq!(
+        panic.downcast_ref::<&str>(),
+        Some(&"heapr-vulkan: a block of another backend")
+    );
+    // SAFETY: the memory is this device's, nothing was bound to it, and the block that held it is
+    // gone without freeing it.
+    unsafe { ctx.device.free_memory(memory, None) };
 }
 
 #[test]

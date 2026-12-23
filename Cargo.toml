@@ -9,8 +9,8 @@ repository.workspace = true
 authors.workspace = true
 keywords = ["gpu", "allocator", "tlsf", "vulkan", "memory"]
 categories = ["memory-management", "graphics", "no-std"]
-# Repository tooling: CI and plans. The crate's code and tests never read them.
-exclude = ["/.github/", "/docs/"]
+# Repository tooling: CI, plans and agent rules. The crate's code and tests never read them.
+exclude = ["/.github/", "/docs/", "/AGENTS.md"]
 
 [dependencies]
 

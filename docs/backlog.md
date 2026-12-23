@@ -2,42 +2,23 @@
 
 Open work only. Delete an entry when it ships.
 
-## Land `fix/vk-checks` after a GPU run
-
-2026-12-24. The branch `fix/vk-checks` holds the reviewed `VkBackend` fix and,
-on top of it, the move of these docs to `docs/backlog/` and `docs/plan/`. CI has
-no GPU, so it waits for one run of the GPU tests on a real card. The commands,
-what a pass looks like and the steps to land are on the branch, in
-`docs/backlog/gpu-run-for-the-vulkan-fix.md`. Its CI run for the current tip was
-cancelled before macOS and has to run again. The branch deletes this file, so on
-rebasing take the branch's side. Once a release has the fix, tell infr, which
-uses both crates, what changed.
-
-## `VkBackend` is safe to misuse
-
-Found by reading; none was run. All are reachable from safe code once
-`VkBackend::new` has been called. Slice 0 of [plan 02](plan/02-refactor.md)
-closes them.
-
-- `create_block` passes a `size` of 0 to `vkAllocateMemory` when it is called
-  directly: `check_block` has no zero check, and Vulkan needs a size above 0.
-  `Heap::alloc` refuses 0 first. The comment in `create_block` says every caller
-  is covered.
-- `destroy_block` takes a `VkBlock` made by another `VkBackend`, and would free
-  it on the wrong device. Nothing checks which backend made the block.
-- `check_block` uses a type's flags only to decide the mapping, so `Heap::alloc`
-  and `allocate` can allocate from a `PROTECTED` or `DEVICE_COHERENT_AMD` type,
-  which Vulkan forbids unless the matching feature is enabled.
-- `maxMemoryAllocationCount` is neither checked nor named in `VkBackend::new`'s
-  `# Safety`.
-
 ## Opt in to the refused memory types, deferred
 
-Slice 0 of [plan 02](plan/02-refactor.md) refuses `PROTECTED` and
-`DEVICE_COHERENT_AMD` types, also for a caller who enabled the matching feature.
+`VkBackend` refuses `PROTECTED` and `DEVICE_COHERENT_AMD` types, and types in a
+`TILE_MEMORY_QCOM` heap, also for a caller who enabled the matching feature.
 When someone needs one, add it back without a breaking change: an `unsafe fn`
 builder on `VkBackend`, for example `with_device_coherent_memory(self)`, whose
 `# Safety` asks for the enabled feature.
+
+## `next_owner` wraps before it panics
+
+`next_owner` in `src/tlsf/mod.rs` adds with `fetch_add` and asserts afterwards,
+so the call that panics has already wrapped the counter to 0, and a caller that
+catches the panic gets owners again that are in use. Found by reading; it takes
+`usize::MAX` calls. `next_owner` in `heapr-vulkan/src/backend.rs` has the fix, a
+compare-exchange loop: `fetch_update` is deprecated from Rust 1.99, and
+`try_update` needs 1.95, above the MSRV. Plan 02's slice 2 moves the function,
+so fix it in a commit of its own.
 
 ## Not measured
 
@@ -64,6 +45,10 @@ builder on `VkBackend`, for example `with_device_coherent_memory(self)`, whose
 
 ## For infr's plan 36
 
+- When infr upgrades `heapr-vulkan`, its `SAFETY` comments must cover what the
+  constructors newly ask: `VkBackend::new`, the `maxMemoryAllocationCount` rule
+  (in infr's `Pool::new` `# Safety` too) and a device made from one physical
+  device; `DedicatedBuffer::new`, a non-sparse buffer.
 - The sketch there differs from what was built: `Heap` takes the policy as a
   type parameter; `plan` returns a `Result` (`BadRequest`); `HeapErr` has the
   backend error as a second type parameter and an `Invalid` variant;
@@ -103,6 +88,9 @@ builder on `VkBackend`, for example `with_device_coherent_memory(self)`, whose
 
 ## heapr-vulkan: not verified
 
+- The GPU tests have not run since `VkBackend` began refusing memory types and
+  other backends' blocks, so `a_block_of_another_backend_is_refused` has never
+  run. Run the ignored suite with `VK_LAYER_KHRONOS_validation`.
 - `VkBackend::create_block`'s chaining of `MemoryAllocateFlagsInfo` and
   `MemoryDedicatedAllocateInfo`, and a leak in `destroy_block`, are not
   observable on the GPU tests without the validation layers or a memory-budget

@@ -1,10 +1,31 @@
 use core::ptr::NonNull;
+use core::sync::atomic::{AtomicUsize, Ordering};
 
 use ash::vk;
 use heapr::{AllocationKind, BlockKind, HeapBackend};
 
 use crate::error::VkErr;
 use crate::limits::check_block;
+
+/// The owner the next [`VkBackend`] takes: it tells one backend's blocks from another's, which the
+/// device cannot when both are on the same one.
+static NEXT_OWNER: AtomicUsize = AtomicUsize::new(0);
+
+/// Take a number no other call has been given. The counter stops at its end, so it never wraps and
+/// repeats one. A loop by hand: `fetch_update` is deprecated, and `try_update` is newer than the
+/// crate's `rust-version`.
+fn next_owner() -> usize {
+    let mut owner = NEXT_OWNER.load(Ordering::Relaxed);
+    loop {
+        let next = owner
+            .checked_add(1)
+            .expect("heapr-vulkan: the owner counter ran out");
+        match NEXT_OWNER.compare_exchange_weak(owner, next, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => return owner,
+            Err(now) => owner = now,
+        }
+    }
+}
 
 /// A mapped pointer that may cross threads, as gpu-allocator's `SendSyncPtr` (`vulkan/mod.rs`) is:
 /// the wrapper marks the pointer, not the block that holds it.
@@ -27,6 +48,8 @@ pub struct VkBlock {
     size: u64,
     memory_type: u32,
     kind: AllocationKind,
+    /// The [`VkBackend`] that made the block.
+    owner: usize,
 }
 
 impl VkBlock {
@@ -101,10 +124,11 @@ impl DedicatedBuffer {
     ///
     /// # Safety
     ///
-    /// `buffer` is a valid buffer of the device of the [`VkBackend`] it is used with, not yet bound
-    /// to memory and not destroyed before every block made with this value or a copy of it is made
-    /// (`allocate` reuses it for its retry), and `size` is the `size` the device
-    /// reported for it in `vkGetBufferMemoryRequirements`.
+    /// `buffer` is a valid buffer of the device of the [`VkBackend`] it is used with, made without
+    /// `VK_BUFFER_CREATE_SPARSE_BINDING_BIT`, not yet bound to memory and not destroyed before
+    /// every block made with this value or a copy of it is made (`allocate` reuses it for its
+    /// retry), and `size` is the `size` the device reported for it in
+    /// `vkGetBufferMemoryRequirements`.
     #[must_use]
     pub unsafe fn new(buffer: vk::Buffer, size: u64) -> Self {
         Self { buffer, size }
@@ -128,12 +152,15 @@ impl DedicatedBuffer {
 /// A block is chained with `VkMemoryAllocateFlagsInfo(DEVICE_ADDRESS)` when the backend was made
 /// with `buffer_device_address`, and with `VkMemoryDedicatedAllocateInfo` for the buffer of a
 /// [dedicated](BlockKind::Dedicated) block only. Every block of a host-visible type is mapped whole
-/// for its life. No lock is held: the heap that owns the backend is the caller's to lock.
+/// for its life. A `PROTECTED` or `DEVICE_COHERENT_AMD` type, or one in a `TILE_MEMORY_QCOM` heap,
+/// is refused ([`VkErr::NoCompatibleMemoryType`]), as allocating from one needs a device feature.
+/// No lock is held: the heap that owns the backend is the caller's to lock.
 pub struct VkBackend {
     device: ash::Device,
     props: vk::PhysicalDeviceMemoryProperties,
     buffer_device_address: bool,
     live: Vec<BlockCounts>,
+    owner: usize,
 }
 
 impl VkBackend {
@@ -148,6 +175,8 @@ impl VkBackend {
     /// - `device` was made on Vulkan 1.1 or later, or with `VK_KHR_device_group` and
     ///   `VK_KHR_dedicated_allocation` enabled: the allocation chains
     ///   `VkMemoryAllocateFlagsInfo` and `VkMemoryDedicatedAllocateInfo`.
+    /// - `device` was made from one physical device, not a group of several: memory with an
+    ///   instance on each cannot be mapped (VUID-vkMapMemory-memory-00683).
     /// - `props` are the memory properties of the physical device `device` was made from.
     /// - `buffer_device_address` is `true` only if the `bufferDeviceAddress` feature is enabled on
     ///   `device`: the flag is chained into every allocation.
@@ -155,6 +184,13 @@ impl VkBackend {
     ///   freed, destroyed by [`Heap::trim`](heapr::Heap::trim) or
     ///   [`Heap::destroy_all`](heapr::Heap::destroy_all).
     /// - Nothing else frees or unmaps the blocks.
+    /// - At every block the backend makes, `device` has fewer than `maxMemoryAllocationCount`
+    ///   (`VkPhysicalDeviceLimits`) live memory allocations, those made elsewhere included: nothing
+    ///   here counts them against the limit.
+    ///
+    /// # Panics
+    ///
+    /// If the process has made as many backends as a `usize` can count.
     #[must_use]
     pub unsafe fn new(
         device: ash::Device,
@@ -167,6 +203,7 @@ impl VkBackend {
             props,
             buffer_device_address,
             live: vec![BlockCounts::default(); count],
+            owner: next_owner(),
         }
     }
 
@@ -210,14 +247,20 @@ impl HeapBackend for VkBackend {
     type Err = VkErr;
     type DedicatedTo = DedicatedBuffer;
 
+    /// Allocate a block, and map it when its type is host-visible.
+    ///
+    /// # Panics
+    ///
+    /// If `size` is 0.
     fn create_block(
         &mut self,
         memory_type: u32,
         size: u64,
         kind: BlockKind<'_, DedicatedBuffer>,
     ) -> Result<VkBlock, VkErr> {
-        // Everything the driver would call invalid usage is refused here, for every caller (the
-        // `CpuToGpu` retry and a direct `Heap::alloc` included).
+        // What the driver would call invalid usage, and can be seen from here, is refused or
+        // asserted here, for every caller (the `CpuToGpu` retry, a direct `Heap::alloc` and a
+        // direct `create_block` included).
         let dedicated_size = match kind {
             BlockKind::Dedicated(dedicated) => Some(dedicated.size()),
             BlockKind::Shared | BlockKind::Personal => None,
@@ -242,17 +285,18 @@ impl HeapBackend for VkBackend {
         // SAFETY: `VkBackend::new`'s contract makes `self.device` valid, new enough for the chained
         // structs, and `buffer_device_address` true only with the feature enabled; `info` and the
         // structs chained to it outlive the call; `memory_type` is below the type count and `size`
-        // is within the type's heap (both checked above); a dedicated buffer is valid and unbound
-        // and `size` is its requirement size by `DedicatedBuffer::new`'s contract and the check
-        // above.
+        // is within the type's heap (both checked above); a dedicated buffer is valid, unbound and
+        // not sparse and `size` is its requirement size by `DedicatedBuffer::new`'s contract and
+        // the check above; `size` is above 0 and the type needs no feature (both checked above),
+        // and the allocation count is within its limit by `VkBackend::new`'s contract.
         let memory = unsafe { self.device.allocate_memory(&info, None) }.map_err(|e| match e {
             vk::Result::ERROR_OUT_OF_DEVICE_MEMORY => VkErr::OutOfMemory,
             e => VkErr::Vk(e),
         })?;
 
         let mapped = if host_visible {
-            // SAFETY: `memory` was just made on this device, is of a host-visible type, is not
-            // mapped yet, and is mapped whole.
+            // SAFETY: `memory` was just made on this device, is of a host-visible type, has one
+            // instance by `VkBackend::new`'s contract, is not mapped yet, and is mapped whole.
             let ptr = unsafe {
                 self.device
                     .map_memory(memory, 0, vk::WHOLE_SIZE, vk::MemoryMapFlags::empty())
@@ -287,17 +331,28 @@ impl HeapBackend for VkBackend {
             size,
             memory_type,
             kind,
+            owner: self.owner,
         })
     }
 
+    /// Unmap and free a block.
+    ///
+    /// # Panics
+    ///
+    /// If another [`VkBackend`] made the block, on the same device or not. Nothing is freed, and
+    /// the block's memory stays allocated.
     fn destroy_block(&mut self, block: VkBlock) {
+        assert!(
+            block.owner == self.owner,
+            "heapr-vulkan: a block of another backend"
+        );
         if block.mapped.is_some() {
             // SAFETY: the block's memory is this device's and was mapped by `create_block`, once.
             unsafe { self.device.unmap_memory(block.memory) };
         }
-        // SAFETY: the heap calls this once per block, so the memory is this device's and live;
-        // `VkBackend::new`'s contract says the GPU is done with it by the time the heap frees,
-        // trims or destroys it.
+        // SAFETY: this backend made the block (asserted above), so the memory is this device's,
+        // and the block is taken by value, so it is live; `VkBackend::new`'s contract says the GPU
+        // is done with it by the time it is freed.
         unsafe { self.device.free_memory(block.memory, None) };
         let count = self.live[block.memory_type as usize].slot(block.kind);
         *count -= 1;
@@ -305,5 +360,36 @@ impl HeapBackend for VkBackend {
 
     fn mapped_ptr(&self, block: &VkBlock) -> Option<*mut u8> {
         block.mapped.map(|p| p.0.as_ptr())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::location::test_props;
+
+    /// A backend over a device with no function loaded, so that no Vulkan call can succeed.
+    fn backend() -> VkBackend {
+        // SAFETY: nothing is loaded, so nothing is asked of the null handle.
+        let device = unsafe { ash::Device::load_with(|_| core::ptr::null(), vk::Device::null()) };
+        let props = test_props(&[vk::MemoryPropertyFlags::DEVICE_LOCAL]);
+        // SAFETY: the device is not a valid one, which is sound only as long as no call reaches it:
+        // the block the test hands over is refused before any.
+        unsafe { VkBackend::new(device, props, false) }
+    }
+
+    #[test]
+    #[should_panic(expected = "a block of another backend")]
+    fn another_backends_block_is_refused_before_any_vulkan_call() {
+        let maker = backend();
+        let mut other = backend();
+        other.destroy_block(VkBlock {
+            memory: vk::DeviceMemory::null(),
+            mapped: None,
+            size: 1,
+            memory_type: 0,
+            kind: AllocationKind::Shared,
+            owner: maker.owner,
+        });
     }
 }

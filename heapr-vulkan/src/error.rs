@@ -12,8 +12,9 @@ pub enum VkErr {
     /// gpu-allocator does; `VK_ERROR_OUT_OF_HOST_MEMORY` is a [`Vk`](Self::Vk) error. Freeing
     /// memory may let a retry succeed.
     OutOfMemory,
-    /// No memory type accepts the buffer and has the properties the location needs, or a memory
-    /// type index (or its heap index) is one the device does not have.
+    /// No memory type accepts the buffer and has the properties the location needs, a memory type
+    /// index (or its heap index) is one the device does not have, or the backend refuses the type:
+    /// a `PROTECTED` or `DEVICE_COHERENT_AMD` one, or one in a `TILE_MEMORY_QCOM` heap.
     NoCompatibleMemoryType,
     /// The request is bigger than the memory heap of the type chosen for it, and no Vulkan call
     /// was made. It is permanent for that type: freeing memory cannot make the heap bigger, so

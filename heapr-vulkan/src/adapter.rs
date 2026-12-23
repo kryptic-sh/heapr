@@ -15,9 +15,11 @@ use crate::location::{Location, host_coherent_type, memory_type_for};
 pub enum MemoryTypeSel {
     /// [`memory_type_for`] picks the type, and [`Location::CpuToGpu`] retries in host memory.
     Location(Location),
-    /// Exactly this memory type index: no other type is tried, whatever the properties of the
-    /// type or of the others. A type the device does not have, or one `reqs.memory_type_bits`
-    /// excludes, is [`VkErr::NoCompatibleMemoryType`] and calls nothing.
+    /// Exactly this memory type index: no other type is tried. A type the device does not have,
+    /// or one `reqs.memory_type_bits` excludes, is [`VkErr::NoCompatibleMemoryType`] and calls
+    /// nothing. The backend refuses a `PROTECTED` or `DEVICE_COHERENT_AMD` type, or one in a
+    /// `TILE_MEMORY_QCOM` heap, with the same error and no Vulkan call, unless the request is over
+    /// the heap's size ([`VkErr::HeapTooSmall`]). Any other type is used whatever its properties.
     Explicit(u32),
 }
 
@@ -112,13 +114,15 @@ pub(crate) fn place<T, E>(
 /// For a [`Location`] the memory type is [`memory_type_for`]`(loc, reqs.memory_type_bits)`. For
 /// [`MemoryTypeSel::Explicit`] it is the type named: nothing else is tried and there is no retry,
 /// and the type is refused with [`VkErr::NoCompatibleMemoryType`] when the device does not have it
-/// or `reqs.memory_type_bits` excludes it. The heap-size check and the mapping rule (a block is
-/// mapped exactly when its type is host-visible) are the same for both. A request bigger than the
-/// chosen type's memory heap fails with [`VkErr::HeapTooSmall`] and calls nothing. For
+/// or `reqs.memory_type_bits` excludes it; the backend refuses a `PROTECTED` or
+/// `DEVICE_COHERENT_AMD` type, or one in a `TILE_MEMORY_QCOM` heap, the same way, unless the
+/// request is over the heap's size. The heap-size check and the mapping rule (a block is mapped
+/// exactly when its type is host-visible) are the same for both. A request bigger than the chosen
+/// type's memory heap fails with [`VkErr::HeapTooSmall`] and calls nothing. For
 /// [`Location::CpuToGpu`], any failure of that first attempt is retried once in the first type the
-/// buffer accepts with `HOST_VISIBLE | HOST_COHERENT` (staging memory falls back from the
-/// device-local window to host memory), even when that is the type that failed. A
-/// [`Refused`](HeapErr::Refused) by `admit` is not a failure to allocate and is returned at once,
+/// buffer accepts with `HOST_VISIBLE | HOST_COHERENT` that needs no device feature (staging memory
+/// falls back from the device-local window to host memory), even when that is the type that failed.
+/// A [`Refused`](HeapErr::Refused) by `admit` is not a failure to allocate and is returned at once,
 /// as is a [bad request](HeapErr::Invalid). Both attempts run `admit`, and each `Heap::alloc` call
 /// commits exactly its own plan.
 ///
@@ -133,6 +137,8 @@ pub(crate) fn place<T, E>(
 ///   a Vulkan call; the retry itself still happens.
 /// - [`VkPolicy`](crate::VkPolicy) caps its block size at the type's heap size, which
 ///   gpu-allocator's schedule never does.
+/// - A `PROTECTED` or `DEVICE_COHERENT_AMD` memory type, or one in a `TILE_MEMORY_QCOM` heap, is
+///   never picked, and is refused when named: allocating from one needs a device feature.
 ///
 /// # Errors
 ///
