@@ -2,29 +2,31 @@
 
 Open work only. Delete an entry when it ships.
 
-## Write a refactor plan: file sizes, seams and names (asked by the owner, 2026-12-23)
+## `VkBackend` is safe to misuse
 
-`AGENTS.md` now carries the org-wide rules on file size, seams, splitting and
-naming. Write the plan that brings this repo in line with them, as
-`docs/plan/NN-file-splits.md`, listed in `docs/plan/00-index.md`. No split
-starts before the plan is reviewed.
+Found by reading; none was run. All are reachable from safe code once
+`VkBackend::new` has been called. Slice 0 of [plan 02](plan/02-refactor.md)
+closes them.
 
-No file is past the limits (1,500 production or 3,000 test lines) at `53d0ec8`,
-so the plan may turn out to be a short list, or to find nothing to do.
+- `create_block` passes a `size` of 0 to `vkAllocateMemory` when it is called
+  directly: `check_block` has no zero check, and Vulkan needs a size above 0.
+  `Heap::alloc` refuses 0 first. The comment in `create_block` says every caller
+  is covered.
+- `destroy_block` takes a `VkBlock` made by another `VkBackend`, and would free
+  it on the wrong device. Nothing checks which backend made the block.
+- `check_block` uses a type's flags only to decide the mapping, so `Heap::alloc`
+  and `allocate` can allocate from a `PROTECTED` or `DEVICE_COHERENT_AMD` type,
+  which Vulkan forbids unless the matching feature is enabled.
+- `maxMemoryAllocationCount` is neither checked nor named in `VkBackend::new`'s
+  `# Safety`.
 
-Between 1,000 and 1,500 production lines, to check for a second responsibility:
-`src/heap.rs` (1,045).
+## Opt in to the refused memory types, deferred
 
-The plan needs:
-
-- **Seams.** Read each file whole and list its responsibilities; name each new
-  module for what it owns. The line counts say where to look, not where to cut.
-- **Long functions** that need cutting at their steps, whatever their file's
-  size (not measured yet).
-- **Names** that break the naming rules, listed from a read of the environment
-  variables, constants, tests and modules (not checked yet). Existing names that
-  break the rules are renamed too, each in a commit of its own.
-- **Order:** one slice per file.
+Slice 0 of [plan 02](plan/02-refactor.md) refuses `PROTECTED` and
+`DEVICE_COHERENT_AMD` types, also for a caller who enabled the matching feature.
+When someone needs one, add it back without a breaking change: an `unsafe fn`
+builder on `VkBackend`, for example `with_device_coherent_memory(self)`, whose
+`# Safety` asks for the enabled feature.
 
 ## Not measured
 
