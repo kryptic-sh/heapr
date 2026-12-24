@@ -2,6 +2,17 @@
 
 Open work only. Delete an entry when it ships.
 
+## Land `fix/vk-checks` after a GPU run
+
+2026-12-24. The branch `fix/vk-checks` holds the reviewed `VkBackend` fix and,
+on top of it, the move of these docs to `docs/backlog/` and `docs/plan/`. CI has
+no GPU, so it waits for one run of the GPU tests on a real card. The commands,
+what a pass looks like and the steps to land are on the branch, in
+`docs/backlog/gpu-run-for-the-vulkan-fix.md`. Its CI run for the current tip was
+cancelled before macOS and has to run again. The branch deletes this file, so on
+rebasing take the branch's side. Once a release has the fix, tell infr, which
+uses both crates, what changed.
+
 ## `VkBackend` is safe to misuse
 
 Found by reading; none was run. All are reachable from safe code once
