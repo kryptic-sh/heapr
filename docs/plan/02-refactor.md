@@ -200,9 +200,8 @@ one cut after the last of them, with `heapr-vulkan`'s pin on `heapr` moved to
 - Doctest names carry the file path and the item path, so compare them by item.
 - Unit tests under `adapter::tests` become `placement::tests` (slice 7). No
   filter names them.
-- Both READMEs, the crate docs, each `CHANGELOG.md` (`Breaking`) and the
-  [backlog](../backlog.md) entry that lists the API's names change with the
-  renames. Released changelog sections keep the old names.
+- Both READMEs, the crate docs and each `CHANGELOG.md` (`Breaking`) change with
+  the renames. Released changelog sections keep the old names.
 - `ci.yml` reads the package names, not file paths: nothing to change.
 
 ## Checks

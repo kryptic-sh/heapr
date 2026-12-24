@@ -40,9 +40,9 @@ assert_eq!(range.stats().free_ranges, 1);
 ```
 
 The Vulkan adapter is the [`heapr-vulkan`](heapr-vulkan) crate in this
-repository. Not in either yet: pools and memory classes for images. Each waits
-for a user that needs it. An eviction hook is declined: it would run under the
-heap lock and evict back into the same heap.
+repository. Not in either yet: pools, per-size slabs and memory classes for
+images. Each waits for a user that needs it. An eviction hook is declined: it
+would run under the heap lock and evict back into the same heap.
 
 ## Minimum Rust version
 

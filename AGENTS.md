@@ -2,8 +2,8 @@
 
 heapr is a GPU memory sub-allocator core, and `heapr-vulkan` is its Vulkan
 adapter; see [README.md](README.md). Plans are listed in
-[docs/plan/00-index.md](docs/plan/00-index.md) and open work is in
-[docs/backlog.md](docs/backlog.md).
+[docs/plan/README.md](docs/plan/README.md) and open work in
+[docs/backlog/README.md](docs/backlog/README.md).
 
 <!-- org-rules:start -->
 <!-- This block comes from kryptic-sh/template: edit it there, not here. -->
