@@ -9,10 +9,6 @@ deletes its file and its line.
 - [Plan 02's decisions and its start](refactor-plan-decisions.md)
 - [Where `CARGO_REGISTRY_TOKEN` lives](registry-token-home.md)
 
-## Next
-
-- [Run the GPU tests, then land the `VkBackend` fix](gpu-run-for-the-vulkan-fix.md)
-
 ## `heapr`
 
 - [Measure the searches behind `alloc`](alloc-search-cost.md)
