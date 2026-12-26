@@ -142,7 +142,9 @@ jobs:
   ci-result:
     name: CI result
     needs: [linux, windows, macos, msrv, rehearse-release]
-    if: always()
+    # Not always(): a cancelled run would keep waiting for a runner here, and
+    # hold back the newer one.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       # The rehearsal runs only on pushes to main, so a skipped one (a pull
@@ -155,7 +157,7 @@ jobs:
   # Release jobs run on a v* ref. A workflow_dispatch from a v* tag runs them
   # too, which is a re-run of a release. They need every check job directly,
   # so one red check skips them; ci-result is left out of their needs because
-  # it runs with if: always().
+  # it runs even after a failed check.
   publish-crates:
     name: publish to crates.io
     needs: [linux, windows, macos, msrv]
