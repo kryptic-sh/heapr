@@ -1,10 +1,24 @@
 use ash::vk;
-use heapr::{Allocation, Commit, Heap, HeapErr, Policy, Request};
+use heapr::{
+    Allocation,
+    Commit,
+    Heap,
+    HeapErr,
+    Policy,
+    Request,
+};
 
-use crate::backend::{DedicatedBuffer, VkBackend};
+use crate::backend::{
+    DedicatedBuffer,
+    VkBackend,
+};
 use crate::error::VkErr;
 use crate::limits::heap_size;
-use crate::location::{Location, host_coherent_type, memory_type_for};
+use crate::location::{
+    Location,
+    host_coherent_type,
+    memory_type_for,
+};
 
 /// How [`allocate`] chooses the memory type: by [`Location`], or the exact type the caller names.
 ///

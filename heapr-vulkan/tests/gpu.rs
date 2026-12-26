@@ -3,12 +3,30 @@
 //! index of the physical device (default 0).
 
 use std::convert::Infallible;
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::{
+    AssertUnwindSafe,
+    catch_unwind,
+};
 
 use ash::vk;
-use heapr::{AllocationKind, BlockKind, Commit, Heap, HeapBackend, HeapErr, Request};
+use heapr::{
+    AllocationKind,
+    BlockKind,
+    Commit,
+    Heap,
+    HeapBackend,
+    HeapErr,
+    Request,
+};
 use heapr_vulkan::{
-    DedicatedBuffer, Location, MemoryTypeSel, VkBackend, VkErr, VkPolicy, allocate, memory_type_for,
+    DedicatedBuffer,
+    Location,
+    MemoryTypeSel,
+    VkBackend,
+    VkErr,
+    VkPolicy,
+    allocate,
+    memory_type_for,
 };
 
 const MIB: u64 = 1 << 20;

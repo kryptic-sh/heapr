@@ -68,8 +68,23 @@ mod limits;
 mod location;
 mod policy;
 
-pub use adapter::{MemoryTypeSel, Placed, allocate};
-pub use backend::{BlockCounts, DedicatedBuffer, VkBackend, VkBlock};
+pub use adapter::{
+    MemoryTypeSel,
+    Placed,
+    allocate,
+};
+pub use backend::{
+    BlockCounts,
+    DedicatedBuffer,
+    VkBackend,
+    VkBlock,
+};
 pub use error::VkErr;
-pub use location::{Location, memory_type_for};
-pub use policy::{AllocationSizes, VkPolicy};
+pub use location::{
+    Location,
+    memory_type_for,
+};
+pub use policy::{
+    AllocationSizes,
+    VkPolicy,
+};

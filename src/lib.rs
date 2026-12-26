@@ -65,7 +65,22 @@ mod heap;
 mod tlsf;
 
 pub use heap::{
-    Allocation, AllocationKind, BadRequest, BlockId, BlockKind, Commit, Heap, HeapBackend, HeapErr,
-    HeapStats, Policy, Request, TypeStats,
+    Allocation,
+    AllocationKind,
+    BadRequest,
+    BlockId,
+    BlockKind,
+    Commit,
+    Heap,
+    HeapBackend,
+    HeapErr,
+    HeapStats,
+    Policy,
+    Request,
+    TypeStats,
 };
-pub use tlsf::{RangeStats, Region, TlsfRange};
+pub use tlsf::{
+    RangeStats,
+    Region,
+    TlsfRange,
+};

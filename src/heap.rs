@@ -4,7 +4,11 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::tlsf::{Region, TlsfRange, next_owner};
+use crate::tlsf::{
+    Region,
+    TlsfRange,
+    next_owner,
+};
 
 /// What a block is for, as [`HeapBackend::create_block`] is told.
 ///

@@ -3,7 +3,10 @@
 
 use alloc::vec;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::sync::atomic::{
+    AtomicUsize,
+    Ordering,
+};
 
 /// Second-level index width: each power-of-two size range is split into `2^SLI` classes, so a
 /// size class is at most `1/2^SLI` (about 3%) wide.

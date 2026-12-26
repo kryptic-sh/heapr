@@ -1,8 +1,15 @@
 use core::ptr::NonNull;
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::sync::atomic::{
+    AtomicUsize,
+    Ordering,
+};
 
 use ash::vk;
-use heapr::{AllocationKind, BlockKind, HeapBackend};
+use heapr::{
+    AllocationKind,
+    BlockKind,
+    HeapBackend,
+};
 
 use crate::error::VkErr;
 use crate::limits::check_block;

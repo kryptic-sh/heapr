@@ -1,13 +1,27 @@
 //! The heap over a mock backend: no GPU. A failure message carries the seed; set
 //! `HEAPR_SEED=<n>` to run that one case of the random test.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{
+    Cell,
+    RefCell,
+};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use heapr::{
-    Allocation, AllocationKind, BadRequest, BlockId, BlockKind, Commit, Heap, HeapBackend, HeapErr,
-    HeapStats, Policy, Request, TypeStats,
+    Allocation,
+    AllocationKind,
+    BadRequest,
+    BlockId,
+    BlockKind,
+    Commit,
+    Heap,
+    HeapBackend,
+    HeapErr,
+    HeapStats,
+    Policy,
+    Request,
+    TypeStats,
 };
 use rngr::XorShift64;
 
@@ -812,7 +826,10 @@ fn blocks_take_slots_the_way_gpu_allocator_does() {
 
 #[test]
 fn an_allocation_of_another_heap_is_refused() {
-    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::panic::{
+        AssertUnwindSafe,
+        catch_unwind,
+    };
 
     let new = || Heap::new(Mock::default(), Schedule::new(4096, Retain::Never));
     let (mut h1, mut h2) = (new(), new());
