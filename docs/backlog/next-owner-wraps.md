@@ -9,5 +9,6 @@ catches the panic gets owners again that are in use. Found by reading; it takes
 
 `next_owner` in `heapr-vulkan/src/backend.rs` has the fix, a compare-exchange
 loop: `fetch_update` is deprecated from Rust 1.99, and `try_update` needs 1.95,
-above the MSRV. A test needs the counter passed in. Plan 02's slice 2 moves the
-function, so fix it in a commit of its own.
+above the MSRV. A test needs the counter passed in. Slice 2 of the
+[refactor plan](../plan/refactor.md) moves the function, so fix it in a commit
+of its own.

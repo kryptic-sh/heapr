@@ -1,4 +1,4 @@
-# 02 — Refactor: file seams, names and Rust idiom
+# Refactor: file seams, names and Rust idiom
 
 ## Status
 
@@ -216,7 +216,7 @@ Each slice runs the gate in AGENTS.md. What a local Linux run does not prove:
 
 ## Order against other plans and branches
 
-Plan 01 is done. Nothing to wait for.
+The `core` plan is done. Nothing to wait for.
 
 ## Left alone
 

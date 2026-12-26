@@ -6,7 +6,7 @@ deletes its file and its line.
 
 ## Waiting on the owner
 
-- [Plan 02's decisions and its start](refactor-plan-decisions.md)
+- [The refactor plan's decisions and its start](refactor-plan-decisions.md)
 - [Where `CARGO_REGISTRY_TOKEN` lives](registry-token-home.md)
 
 ## `heapr`

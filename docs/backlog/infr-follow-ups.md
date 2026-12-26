@@ -9,6 +9,3 @@ Checked against infr's `main` at `a3921475`.
   `VkBackend::new`, in `Pool::new`'s `# Safety` and where it is called: a device
   made from one physical device, within `maxMemoryAllocationCount`. For
   `DedicatedBuffer::new`: a non-sparse buffer.
-- infr's plan 36 still states, under slice S1, that allocation fails when no
-  free range of the class-rounded size exists. `TlsfRange::alloc` fails only
-  when no free range holds the size at its aligned offset.
