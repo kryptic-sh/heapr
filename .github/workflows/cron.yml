@@ -41,7 +41,7 @@ jobs:
       # here. The action passes each line below to `cargo miri test` as it is,
       # and without --workspace that is the root package only: Miri runs heapr,
       # not heapr-vulkan, which is FFI that Miri cannot run.
-      - uses: kryptic-sh/actions/miri@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
+      - uses: kryptic-sh/actions/miri@501f4ba05ab261fc2d767cca3dc1a9d11c2c7a79 # v0.9.0
         with:
           # Nightly moves every week, so a cache would never be reused.
           cache: 'false'
