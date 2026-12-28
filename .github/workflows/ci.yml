@@ -108,7 +108,7 @@ jobs:
         run: |
           version=$(cargo metadata --no-deps --format-version 1 | jq -er '.packages[] | select(.name=="heapr") | .rust_version')
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - uses: kryptic-sh/actions/rust-setup@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
+      - uses: kryptic-sh/actions/rust-setup@501f4ba05ab261fc2d767cca3dc1a9d11c2c7a79 # v0.9.0
         with:
           toolchain: ${{ steps.msrv.outputs.version }}
       - run: rustc --version
@@ -133,7 +133,7 @@ jobs:
           persist-credentials: false
       # crates-publish needs cargo 1.90 or later, which the stable that
       # rust-setup installs is. No cache: the verify builds are one-offs.
-      - uses: kryptic-sh/actions/rust-setup@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
+      - uses: kryptic-sh/actions/rust-setup@501f4ba05ab261fc2d767cca3dc1a9d11c2c7a79 # v0.9.0
         with:
           cache: 'false'
       - uses: kryptic-sh/actions/crates-publish@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
@@ -173,7 +173,7 @@ jobs:
       # crates-publish needs cargo 1.90 or later, which the stable that
       # rust-setup installs is. Same settings as the rehearsal, so it builds
       # with the same flags.
-      - uses: kryptic-sh/actions/rust-setup@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
+      - uses: kryptic-sh/actions/rust-setup@501f4ba05ab261fc2d767cca3dc1a9d11c2c7a79 # v0.9.0
         with:
           cache: 'false'
       # Fail before the irreversible publish: the tag must be the crate's
