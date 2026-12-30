@@ -12,6 +12,13 @@ heapr's own changes are in the [root changelog](../CHANGELOG.md).
 
 ## [Unreleased]
 
+### Added
+
+- `host_sysmem_type` picks a `HOST_VISIBLE | HOST_COHERENT` memory type in
+  system RAM while excluding `DEVICE_LOCAL` when such a type exists (avoiding
+  ReBAR VRAM windows), falling back to any non-feature-gated
+  `HOST_VISIBLE | HOST_COHERENT` type on unified-memory devices.
+
 ### Changed
 
 - The `heapr-vulkan` package no longer sets a `homepage`: it pointed at

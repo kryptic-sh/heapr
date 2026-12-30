@@ -44,6 +44,28 @@ impl Location {
     }
 }
 
+/// The first memory type, in index order, that `type_bits` allows, whose flags contain
+/// `required` and none of `excluded`, and which needs no device feature ([`is_feature_gated`]).
+/// Only the first `memory_type_count` entries of `props` exist.
+fn find_type_with(
+    props: &vk::PhysicalDeviceMemoryProperties,
+    type_bits: u32,
+    required: vk::MemoryPropertyFlags,
+    excluded: vk::MemoryPropertyFlags,
+) -> Option<u32> {
+    let count = (props.memory_type_count as usize).min(props.memory_types.len());
+    (0..count)
+        .find(|&i| {
+            // A type index is below 32 (`VK_MAX_MEMORY_TYPES`), so the shift cannot overflow.
+            let prop_flags = props.memory_types[i].property_flags;
+            type_bits & (1 << i) != 0
+                && prop_flags.contains(required)
+                && !prop_flags.intersects(excluded)
+                && !is_feature_gated(props, i as u32)
+        })
+        .map(|i| i as u32)
+}
+
 /// The first memory type, in index order, that `type_bits` allows and whose flags contain `flags`
 /// and which needs no device feature ([`is_feature_gated`]). Only the first `memory_type_count`
 /// entries of `props` exist.
@@ -52,15 +74,7 @@ fn find_type(
     type_bits: u32,
     flags: vk::MemoryPropertyFlags,
 ) -> Option<u32> {
-    let count = (props.memory_type_count as usize).min(props.memory_types.len());
-    (0..count)
-        .find(|&i| {
-            // A type index is below 32 (`VK_MAX_MEMORY_TYPES`), so the shift cannot overflow.
-            type_bits & (1 << i) != 0
-                && props.memory_types[i].property_flags.contains(flags)
-                && !is_feature_gated(props, i as u32)
-        })
-        .map(|i| i as u32)
+    find_type_with(props, type_bits, flags, vk::MemoryPropertyFlags::empty())
 }
 
 /// The memory type for `loc` among those `type_bits` (from `vk::MemoryRequirements`) allows: the
@@ -102,6 +116,41 @@ pub(crate) fn host_coherent_type(
     type_bits: u32,
 ) -> Option<u32> {
     find_type(props, type_bits, HOST_VISIBLE_COHERENT)
+}
+
+/// A `HOST_VISIBLE | HOST_COHERENT` memory type in system RAM among those `type_bits` (from
+/// `vk::MemoryRequirements`) allows: the first type, in index order, that is `HOST_VISIBLE |
+/// HOST_COHERENT` and not `DEVICE_LOCAL`, or, when every host-visible coherent type is also
+/// `DEVICE_LOCAL` (as on unified-memory devices), the first `HOST_VISIBLE | HOST_COHERENT` type.
+///
+/// Unlike [`memory_type_for`] with [`Location::CpuToGpu`], this avoids a ReBAR `DEVICE_LOCAL`
+/// window when non-device-local host-coherent RAM exists, keeping host-backed allocations out of
+/// VRAM. As in [`memory_type_for`], a `PROTECTED` or `DEVICE_COHERENT_AMD` type, or one in a
+/// `TILE_MEMORY_QCOM` heap, is never picked: allocating from one needs a device feature, and
+/// [`VkBackend`](crate::VkBackend) refuses it.
+///
+/// ```
+/// use ash::vk;
+/// use heapr_vulkan::host_sysmem_type;
+///
+/// let mut props = vk::PhysicalDeviceMemoryProperties::default();
+/// props.memory_type_count = 2;
+/// props.memory_types[0].property_flags = vk::MemoryPropertyFlags::DEVICE_LOCAL
+///     | vk::MemoryPropertyFlags::HOST_VISIBLE
+///     | vk::MemoryPropertyFlags::HOST_COHERENT;
+/// props.memory_types[1].property_flags =
+///     vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT;
+/// assert_eq!(host_sysmem_type(&props, u32::MAX), Some(1));
+/// ```
+#[must_use]
+pub fn host_sysmem_type(props: &vk::PhysicalDeviceMemoryProperties, type_bits: u32) -> Option<u32> {
+    find_type_with(
+        props,
+        type_bits,
+        HOST_VISIBLE_COHERENT,
+        vk::MemoryPropertyFlags::DEVICE_LOCAL,
+    )
+    .or_else(|| host_coherent_type(props, type_bits))
 }
 
 /// Synthetic memory properties whose types have `types` as their flags, in order.
@@ -231,5 +280,69 @@ mod tests {
         assert_eq!(host_coherent_type(&p, ALL), Some(1));
         assert_eq!(host_coherent_type(&p, 0b1000), Some(3));
         assert_eq!(host_coherent_type(&p, 0b0001), None);
+    }
+
+    #[test]
+    fn a_discrete_rebar_layout_skips_device_local_and_picks_host_coherent_sysmem() {
+        let p = test_props(&[DL, DL | HV | HC, HV | HC, HV | HC | CA]);
+        assert_eq!(memory_type_for(&p, Location::CpuToGpu, ALL), Some(1));
+        assert_eq!(host_sysmem_type(&p, ALL), Some(2));
+    }
+
+    #[test]
+    fn a_uma_layout_falls_back_to_device_local_host_coherent_memory() {
+        let p = test_props(&[DL, DL | HV | HC, DL | HV | HC | CA]);
+        assert_eq!(host_sysmem_type(&p, ALL), Some(1));
+    }
+
+    #[test]
+    fn host_sysmem_type_respects_type_bits_and_memory_type_count() {
+        let mut p = test_props(&[DL, DL | HV | HC, HV | HC, HV | HC | CA]);
+        assert_eq!(host_sysmem_type(&p, 0b0010), Some(1));
+        assert_eq!(host_sysmem_type(&p, 0b1000), Some(3));
+        assert_eq!(host_sysmem_type(&p, 0b0001), None);
+        assert_eq!(host_sysmem_type(&p, 0), None);
+
+        // Type 2 and 3 are outside `memory_type_count = 2`, so only ReBAR type 1 exists.
+        p.memory_type_count = 2;
+        assert_eq!(host_sysmem_type(&p, ALL), Some(1));
+        assert_eq!(host_sysmem_type(&p, 0b0100), None);
+        p.memory_type_count = 3;
+        assert_eq!(host_sysmem_type(&p, ALL), Some(2));
+    }
+
+    #[test]
+    fn host_sysmem_type_skips_non_coherent_and_feature_gated_types() {
+        let non_coherent = test_props(&[DL, HV, HV | CA, HV | HC]);
+        assert_eq!(host_sysmem_type(&non_coherent, ALL), Some(3));
+        let none_coherent = test_props(&[DL, HV, HV | CA]);
+        assert_eq!(host_sysmem_type(&none_coherent, ALL), None);
+
+        for flag in [
+            vk::MemoryPropertyFlags::PROTECTED,
+            vk::MemoryPropertyFlags::DEVICE_COHERENT_AMD,
+        ] {
+            let p = test_props(&[HV | HC | flag, DL | HV | HC, HV | HC]);
+            assert_eq!(host_sysmem_type(&p, ALL), Some(2), "{flag:?}");
+            assert_eq!(host_sysmem_type(&p, 0b001), None, "{flag:?}");
+
+            let uma_fallback = test_props(&[DL | HV | HC | flag, DL | HV | HC]);
+            assert_eq!(host_sysmem_type(&uma_fallback, ALL), Some(1), "{flag:?}");
+            assert_eq!(host_sysmem_type(&uma_fallback, 0b01), None, "{flag:?}");
+        }
+    }
+
+    #[test]
+    fn host_sysmem_type_skips_a_tile_memory_heap() {
+        let mut p = test_props(&[HV | HC, DL | HV | HC, HV | HC]);
+        p.memory_types[1].heap_index = 1;
+        p.memory_types[2].heap_index = 1;
+        p.memory_heap_count = 2;
+        // `VK_MEMORY_HEAP_TILE_MEMORY_BIT_QCOM` is bit 3.
+        p.memory_heaps[0].flags = vk::MemoryHeapFlags::from_raw(1 << 3);
+
+        assert_eq!(host_sysmem_type(&p, ALL), Some(2));
+        assert_eq!(host_sysmem_type(&p, 0b001), None);
+        assert_eq!(host_sysmem_type(&p, 0b011), Some(1));
     }
 }

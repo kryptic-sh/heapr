@@ -2,7 +2,8 @@
 //! blocks, and sizes them the way gpu-allocator 0.28 does, so a [`heapr::Heap`] can sub-allocate
 //! them. The device and its buffers stay the caller's.
 //!
-//! - [`Location`] and [`memory_type_for`] choose a memory type from a buffer's requirements.
+//! - [`Location`], [`memory_type_for`] and [`host_sysmem_type`] choose a memory type from a
+//!   buffer's requirements.
 //! - [`VkBackend`] is the [`heapr::HeapBackend`]: it allocates, maps (host-visible types are
 //!   mapped whole) and frees blocks, and counts the live ones per type and kind.
 //! - [`VkPolicy`] is the [`heapr::Policy`]: the block-size schedule of [`AllocationSizes`] and
@@ -82,6 +83,7 @@ pub use backend::{
 pub use error::VkErr;
 pub use location::{
     Location,
+    host_sysmem_type,
     memory_type_for,
 };
 pub use policy::{

@@ -4,9 +4,10 @@ The Vulkan adapter for [heapr](https://github.com/kryptic-sh/heapr), the GPU
 memory sub-allocator core. It builds on [ash](https://crates.io/crates/ash) and
 follows gpu-allocator 0.28's rules for picking and sizing device memory.
 
-- `Location` and `memory_type_for`: pick a memory type (`GpuOnly`, `CpuToGpu`,
-  `GpuToCpu`) from a buffer's requirements, preferred flags first, never a type
-  that needs a device feature.
+- `Location`, `memory_type_for` and `host_sysmem_type`: pick a memory type
+  (`GpuOnly`, `CpuToGpu`, `GpuToCpu`) from a buffer's requirements, preferred
+  flags first, or a non-`DEVICE_LOCAL` host-coherent system-memory type (with
+  UMA fallback), never a type that needs a device feature.
 - `VkBackend`: the `heapr::HeapBackend`. It allocates `VkDeviceMemory` blocks
   (chaining the device-address flag and, for a dedicated block, the buffer),
   maps host-visible blocks whole, frees them, and counts the live blocks per
