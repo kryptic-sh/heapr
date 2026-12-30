@@ -9,6 +9,11 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-31
+
+The `v0.2.3` tag also ships `heapr-vulkan` 0.2.1; see its
+[changelog](https://github.com/kryptic-sh/heapr/blob/v0.2.3/heapr-vulkan/CHANGELOG.md).
+
 ### Changed
 
 - The `heapr` package no longer sets a `homepage`: it pointed at
@@ -136,7 +141,8 @@ the `Heap` carves them into ranges. The crate is `#![no_std]` (it needs
   destroying or dropping them, for a device that may still be using the memory.
   Dropping a heap destroys nothing.
 
-[Unreleased]: https://github.com/kryptic-sh/heapr/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/kryptic-sh/heapr/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/kryptic-sh/heapr/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/kryptic-sh/heapr/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/kryptic-sh/heapr/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/kryptic-sh/heapr/compare/v0.1.0...v0.2.0

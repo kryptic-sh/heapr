@@ -1,6 +1,6 @@
 [package]
 name = "heapr-vulkan"
-version = "0.2.0"
+version = "0.2.1"
 edition.workspace = true
 rust-version.workspace = true
 description = "Vulkan adapter for the heapr GPU memory sub-allocator: memory type selection, device memory blocks and a block-size policy over ash"

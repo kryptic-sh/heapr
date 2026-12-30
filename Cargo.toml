@@ -1,6 +1,6 @@
 [package]
 name = "heapr"
-version = "0.2.2"
+version = "0.2.3"
 edition.workspace = true
 rust-version.workspace = true
 description = "GPU memory sub-allocator core: TLSF ranges over backend-owned blocks, no GPU API in it"
